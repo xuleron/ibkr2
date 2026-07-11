@@ -40,6 +40,11 @@ class OrderExecutor:
         sig = order.signal
         sym = sig.symbol.upper()
 
+        # 交易排除名单：定投 ETF 等绝不建仓（gate 已拦，此处二次兜底）
+        if sym in getattr(state, "excluded_symbols", frozenset()):
+            LOG.warning("排除名单: 拒绝建仓 %s（定投标的，不参与交易）", sym)
+            return None
+
         if state.ib is None or not state.connected:
             LOG.warning("[dry-run] 未连接 IBKR，跳过下单: %s x%d @~%.2f", sym, order.shares, sig.entry_price)
             return None
@@ -106,6 +111,11 @@ class OrderExecutor:
         """市价平仓（或部分减仓），返回是否成交."""
         sym = position.symbol.upper()
         qty = exit_shares if exit_shares else position.shares
+
+        # 交易排除名单：定投 ETF 等绝不平仓（最终安全防线，保护用户长期持有）
+        if sym in getattr(state, "excluded_symbols", frozenset()):
+            LOG.warning("排除名单: 拒绝平仓 %s（定投标的，不参与交易）", sym)
+            return False
 
         if state.ib is None or not state.connected:
             LOG.warning("[dry-run] 未连接 IBKR，跳过平仓: %s x%d (%s)", sym, qty, reason)
@@ -198,7 +208,10 @@ class OrderExecutor:
 
             for sym, qty in ib_map.items():
                 if sym not in state.positions:
-                    LOG.warning("持仓同步: IBKR 有 %s x%d 但本地无记录（外部持仓，忽略）", sym, qty)
+                    if sym in getattr(state, "excluded_symbols", frozenset()):
+                        LOG.debug("持仓同步: %s x%d 在排除名单（定投），忽略不动", sym, qty)
+                    else:
+                        LOG.warning("持仓同步: IBKR 有 %s x%d 但本地无记录（外部持仓，忽略）", sym, qty)
         except Exception as e:
             LOG.warning("持仓同步失败: %s", e)
 

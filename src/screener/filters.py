@@ -91,12 +91,19 @@ class ScreenerParams:
     # 通用
     min_rs_score: float = 80.0
 
+    # 交易排除名单（大写 symbol 集合）——不参与任何交易
+    excluded_symbols: frozenset[str] = frozenset()
+
     @classmethod
     def from_yaml(cls, raw: dict) -> "ScreenerParams":
         trend = raw.get("trend", {})
         ca = trend.get("condition_a", {})
         cb = trend.get("condition_b", {})
         cc = trend.get("condition_c", {})
+
+        excluded = frozenset(
+            str(s).strip().upper() for s in (raw.get("excluded_symbols") or []) if str(s).strip()
+        )
 
         return cls(
             cond_a_rvol_min=float(ca.get("rvol_min", 1.2)),
@@ -107,6 +114,7 @@ class ScreenerParams:
             cond_c_touch_buffer_pct=float(cc.get("sma20_touch_buffer_pct", 0.5)),
             cond_c_score=float(cc.get("min_score", 50)),
             min_rs_score=float(trend.get("min_rs_score", 80)),
+            excluded_symbols=excluded,
         )
 
 
@@ -143,6 +151,10 @@ class TrendFollowingScreener:
         Returns:
             ScoredCandidate 如果通过筛选，否则 None
         """
+        # 交易排除名单：定投 ETF 等不参与选股
+        if symbol.upper() in self.params.excluded_symbols:
+            return None
+
         # 从缓存读取日线
         df = await self.cache.get_bars(symbol, lookback_days=365)
         if df is None or df.empty or len(df) < 50:

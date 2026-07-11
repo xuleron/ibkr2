@@ -125,6 +125,11 @@ class RiskManager:
         for sig in sorted(signals, key=lambda s: s.score, reverse=True):
             sym = sig.symbol.upper()
 
+            # 交易排除名单：定投 ETF 等，直接拒绝（不建仓）
+            if sym in getattr(state, "excluded_symbols", frozenset()):
+                LOG.info("排除名单: 拒绝 %s 入场", sym)
+                continue
+
             # 已持仓/已排队/当日不重试
             if sym in state.positions or sym in state.no_retry_today:
                 continue

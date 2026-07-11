@@ -71,6 +71,13 @@ async def _run() -> None:
     state.settings = settings
     state.strategies_config = strategies_config
 
+    # 交易排除名单（定投 ETF 等，不参与任何交易）——从 screener.yaml 加载
+    from src.screener.filters import ScreenerParams
+
+    state.excluded_symbols = ScreenerParams.from_yaml(screener_config).excluded_symbols
+    if state.excluded_symbols:
+        LOG.info("交易排除名单: %s", ", ".join(sorted(state.excluded_symbols)))
+
     # ── 3. 策略 / 风控 / 执行 / LLM ─────────────────────────────────
     tf_params = TrendFollowParams.from_yaml(strategies_config)
     ed_params = EventDrivenParams.from_yaml(strategies_config)

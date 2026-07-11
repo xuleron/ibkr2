@@ -36,6 +36,7 @@ class RuntimeState:
     universe: list[str] = field(default_factory=list)
     universe_date: str = ""  # YYYYMMDD，宇宙刷新日期
     sector_map: dict[str, str] = field(default_factory=dict)  # symbol → GICS Sector
+    excluded_symbols: frozenset[str] = frozenset()  # 交易排除名单（定投 ETF 等，不参与任何交易）
 
     # 日线数据缓存 (symbol → DataFrame)
     daily_bars_cache: dict[str, pd.DataFrame] = field(default_factory=dict)

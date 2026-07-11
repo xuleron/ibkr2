@@ -130,6 +130,22 @@ ibkr2/
 
 安全：不提供主动下单命令；未配置 `TELEGRAM_CHAT_ID` 时命令监听拒绝启动。
 
+## 交易排除名单
+
+在 `config/screener.yaml` 的 `excluded_symbols` 配置定投 ETF 等长期持有标的，
+这些标的**不参与任何交易**：不选股、不入场、不平仓、不被 `/flatten` 动到。
+
+```yaml
+excluded_symbols:
+  - SPY
+  - QQQ
+  - QQQM
+  - VOO
+```
+
+注意：`SPY` 即使列入排除名单，仍照常用作 RS 评分与大盘过滤(R5)的**基准数据**——
+排除只影响"交易"，不影响"作基准"。
+
 ## License
 
 Private
