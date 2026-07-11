@@ -263,11 +263,17 @@ class TestLLMClient:
     def test_parse_variants(self):
         assert LLMClient._parse("POSITIVE") == "POSITIVE"
         assert LLMClient._parse("  negative  ") == "NEGATIVE"
-        assert LLMClient._parse("The answer is NEUTRAL.") == "NEUTRAL"
-        assert LLMClient._parse("我认为是 positive 的") == "POSITIVE"
+        assert LLMClient._parse("POSITIVE.") == "POSITIVE"
 
     def test_parse_unknown_defaults_neutral(self):
         assert LLMClient._parse("garbage") == "NEUTRAL"
+
+    def test_parse_not_positive_not_matched(self):
+        # P2-15: 子串匹配不应抓取 "NOT POSITIVE" 中的 "POSITIVE"
+        assert LLMClient._parse("NOT POSITIVE") == "NEUTRAL"
+        # 多词场景安全回退（prompt 要求只输出一个词）
+        assert LLMClient._parse("我认为是 positive 的") == "NEUTRAL"
+        assert LLMClient._parse("The answer is NEUTRAL.") == "NEUTRAL"
 
 
 # ── ED _trend_up 单测（P2-10） ────────────────────────────────────────────

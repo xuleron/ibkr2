@@ -126,6 +126,7 @@ class RiskManager:
 
         # 逐信号定仓 + 逐票门控
         orders: list[SizedOrder] = []
+        approved: set[str] = set()  # P2-14: 本轮已批准 symbol，防 TF+ED 同标重复
         # 当前占用与行业统计（含本轮已批准的）
         sector_counts = self._sector_counts(state)
         open_count = len(state.positions)
@@ -138,8 +139,8 @@ class RiskManager:
                 LOG.info("排除名单: 拒绝 %s 入场", sym)
                 continue
 
-            # 已持仓/已排队/当日不重试
-            if sym in state.positions or sym in state.no_retry_today:
+            # 已持仓/已排队/已批准/当日不重试
+            if sym in state.positions or sym in state.no_retry_today or sym in approved:
                 continue
 
             # R3: 持仓上限 → 排队（不拒绝）。按 symbol 去重，避免同标的重复入队
@@ -169,6 +170,7 @@ class RiskManager:
 
             orders.append(SizedOrder(signal=sig, shares=shares, adjusted_stop=sig.stop_price,
                                      notes=f"size_mult={size_mult:.2f}"))
+            approved.add(sym)
             if sector:
                 sector_counts[sector] = sector_counts.get(sector, 0) + 1
 

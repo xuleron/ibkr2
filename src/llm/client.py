@@ -114,8 +114,9 @@ class LLMClient:
     @staticmethod
     def _parse(raw: str) -> str:
         """从模型输出解析出三分类，无法识别时 NEUTRAL."""
-        text = (raw or "").strip().upper()
+        text = (raw or "").strip().upper().strip(".!?, ")
+        # P2-15: 精确匹配避免 "NOT POSITIVE" 含 "POSITIVE" 误判
         for label in _VALID:
-            if label in text:
+            if text == label:
                 return label
         return "NEUTRAL"
