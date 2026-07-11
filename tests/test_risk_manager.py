@@ -354,14 +354,18 @@ class TestVIXHysteresis:
     def test_first_breach_triggers_once(self):
         rm = _rm(vix_halve=40.0)
         st = _state(vix=42.0)
-        assert rm.should_halve_positions(st) is True and st.vix_halved is True
-        # 持续高位不重复触发
+        # 突破触发（返回 True）；vix_halved 由 pipeline 在减半成交后置位
+        assert rm.should_halve_positions(st) is True and st.vix_halved is False
+        # 模拟 pipeline 减半成交后置位
+        st.vix_halved = True
+        # 已减半 → 持续高位不重复触发
         assert rm.should_halve_positions(st) is False
 
     def test_hysteresis_zone_holds(self):
         rm = _rm(vix_halve=40.0, vix_recovery_factor=0.9)
         st = _state(vix=42.0)
         rm.should_halve_positions(st)  # 触发
+        st.vix_halved = True  # 模拟减半成交后置位
         st.vix = 38.0  # 落在 36~40 滞后区间
         assert rm.should_halve_positions(st) is False and st.vix_halved is True
 
@@ -369,6 +373,7 @@ class TestVIXHysteresis:
         rm = _rm(vix_halve=40.0, vix_recovery_factor=0.9)
         st = _state(vix=42.0)
         rm.should_halve_positions(st)
+        st.vix_halved = True  # 模拟减半成交后置位
         st.vix = 35.0  # < 40×0.9=36 → 解除
         assert rm.should_halve_positions(st) is False and st.vix_halved is False
         # 解除后可再次触发

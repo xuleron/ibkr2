@@ -350,7 +350,7 @@ class TradingPipeline:
         if self.state.pre_market_done_date != now_et().strftime("%Y-%m-%d"):
             await self._pre_market()
 
-        await self.executor.sync_positions(self.state)
+        await self._sync_and_settle()
 
         # 每 rescan_interval 全市场重扫
         nowm = _time.monotonic()
@@ -386,7 +386,7 @@ class TradingPipeline:
         if self.state.pre_market_done_date != now_et().strftime("%Y-%m-%d"):
             await self._pre_market()
 
-        await self.executor.sync_positions(self.state)
+        await self._sync_and_settle()
 
         live_prices = await self._get_live_prices(self._active_symbols())
 
@@ -443,25 +443,31 @@ class TradingPipeline:
 
         orders = await self.risk.gate(signals, self.state)
         for order in orders:
-            pos = await self.executor.submit_entry(order, self.state)
-            if pos is not None:
-                self.state.positions[pos.symbol] = pos
-                self._notify(
-                    "trades",
-                    f"🟢 建仓 {pos.symbol} [{pos.strategy}] x{pos.shares:g} @{pos.entry_price:.2f} 止损{pos.stop_price:.2f}",
-                )
-                # ED 建仓时记录统计（earnings_date 从 meta 取，与退出配对一致）
-                if pos.strategy == "ED":
-                    self.ed.stats.record_entry(
-                        symbol=pos.symbol,
-                        earnings_date=pos.meta.get("earnings_date") or self.state.trading_day,
-                        llm_judgment=pos.meta.get("llm_judgment", "NEUTRAL"),
-                        llm_provider=pos.meta.get("llm_provider", ""),
-                        price_day1=pos.entry_price,
-                    )
+            await self._open_position(order)
         # 建仓后即时持久化
         if orders:
             self.state.save_positions(self.positions_path)
+
+    async def _open_position(self, order):
+        """执行建仓并记录（含 ED 统计），返回 Position 或 None."""
+        pos = await self.executor.submit_entry(order, self.state)
+        if pos is None:
+            return None
+        self.state.positions[pos.symbol] = pos
+        self._notify(
+            "trades",
+            f"🟢 建仓 {pos.symbol} [{pos.strategy}] x{pos.shares:g} @{pos.entry_price:.2f} 止损{pos.stop_price:.2f}",
+        )
+        # ED 建仓时记录统计（earnings_date 从 meta 取，与退出配对一致）
+        if pos.strategy == "ED":
+            self.ed.stats.record_entry(
+                symbol=pos.symbol,
+                earnings_date=pos.meta.get("earnings_date") or self.state.trading_day,
+                llm_judgment=pos.meta.get("llm_judgment", "NEUTRAL"),
+                llm_provider=pos.meta.get("llm_provider", ""),
+                price_day1=pos.entry_price,
+            )
+        return pos
 
     # ── 退出处理 ──────────────────────────────────────────────────
 
@@ -480,7 +486,7 @@ class TradingPipeline:
                     pos.stop_price = d.new_stop
                 continue
 
-            ok = await self.executor.submit_exit(pos, d.reason, self.state, exit_shares=d.exit_shares)
+            ok, fill_price = await self.executor.submit_exit(pos, d.reason, self.state, exit_shares=d.exit_shares)
             if not ok:
                 # 未确认成交（断连/dry-run/超时）→ 不改本地持仓，下轮重试
                 # （原 `and self.state.connected` 会在断连时误清本地仓 = 幽灵平仓 R2-P0-1）
@@ -493,7 +499,9 @@ class TradingPipeline:
                 self._notify("trades", f"🟡 减仓 {pos.symbol} [{pos.strategy}] -{d.exit_shares:g}股 剩余{pos.shares:g} ({d.reason})")
             else:  # FULL
                 pos.exit_reason = d.reason
-                self._settle_closed(pos, live_prices.get(pos.symbol, pos.entry_price))
+                # 用成交价结算（R2-P1-2）；成交价缺失时回退 live/入场价
+                exit_px = fill_price if fill_price > 0 else live_prices.get(pos.symbol, pos.entry_price)
+                self._settle_closed(pos, exit_px)
                 self.state.positions.pop(pos.symbol, None)
 
         if decisions:
@@ -521,6 +529,28 @@ class TradingPipeline:
         if pos.strategy == "ED":
             self.ed.stats.record_exit(pos.symbol, pos.meta.get("earnings_date", self.state.trading_day), exit_price)
 
+    async def _sync_and_settle(self) -> None:
+        """同步 IBKR 持仓；对同步中消失（外部/被动平掉）的持仓做结算.
+
+        用最后收盘价估算结算价（同步场景无成交回报），确保 streak/ED 统计
+        不因外部平仓而丢失（R2-P1-5）。
+        """
+        vanished = await self.executor.sync_positions(self.state)
+        for pos in vanished:
+            px = await self._last_close(pos.symbol) or pos.entry_price
+            pos.exit_reason = pos.exit_reason or "外部/同步平仓"
+            self._settle_closed(pos, px)
+
+    async def _last_close(self, symbol: str) -> float | None:
+        """取缓存最后收盘价，用于无成交回报时估算结算价."""
+        try:
+            df = await self.cache.get_bars(symbol, lookback_days=5)
+            if df is not None and not df.empty:
+                return float(df["close"].iloc[-1])
+        except Exception:
+            pass
+        return None
+
     async def _drain_pending_queue(self, live_prices: dict[str, float]) -> None:
         """持仓有空位时，放行排队中的信号.
 
@@ -537,9 +567,8 @@ class TradingPipeline:
         orders = await self.risk.gate(queued, self.state)
         executed: set[str] = set()
         for order in orders:
-            pos = await self.executor.submit_entry(order, self.state)
+            pos = await self._open_position(order)
             if pos is not None:
-                self.state.positions[pos.symbol] = pos
                 executed.add(order.signal.symbol)
         # 回补：既未成交、也未被 gate 重新入队的信号，放回队列等待下轮
         requeued = {s.symbol for s in self.state.pending_queue}
@@ -551,14 +580,18 @@ class TradingPipeline:
         """R4: VIX 过高，现有持仓各减半."""
         LOG.warning("R4: VIX=%.1f 过高，强制减半现有持仓", self.state.vix)
         self._notify("risk", f"⚠️ R4 熔断 VIX={self.state.vix:.1f} 过高，强制减半现有持仓")
+        any_filled = False
         for sym, pos in list(self.state.positions.items()):
             half = pos.shares // 2
             if half >= 1:
-                ok = await self.executor.submit_exit(pos, "R4-VIX减半", self.state, exit_shares=half)
+                ok, _ = await self.executor.submit_exit(pos, "R4-VIX减半", self.state, exit_shares=half)
                 # 仅在确认成交后才减本地股数；dry-run/未成交不虚减，避免持仓失真
                 if ok:
                     pos.shares -= half
-        if self.state.positions:
+                    any_filled = True
+        # 至少一笔成交才置位 vix_halved（R2-P1-4）：否则本轮标记会导致高波动时不再重试
+        if any_filled:
+            self.state.vix_halved = True
             self.state.save_positions(self.positions_path)
 
     # ── 数据辅助 ──────────────────────────────────────────────────

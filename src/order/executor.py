@@ -107,19 +107,23 @@ class OrderExecutor:
 
     # ── 平仓 ───────────────────────────────────────────────────────
 
-    async def submit_exit(self, position: Position, reason: str, state, exit_shares: int | None = None) -> bool:
-        """市价平仓（或部分减仓），返回是否成交."""
+    async def submit_exit(self, position: Position, reason: str, state, exit_shares: int | None = None) -> tuple[bool, float]:
+        """市价平仓（或部分减仓）.
+
+        Returns:
+            (是否成交, 成交价)。未成交时成交价为 0.0。
+        """
         sym = position.symbol.upper()
         qty = exit_shares if exit_shares else position.shares
 
         # 交易排除名单：定投 ETF 等绝不平仓（最终安全防线，保护用户长期持有）
         if sym in getattr(state, "excluded_symbols", frozenset()):
             LOG.warning("排除名单: 拒绝平仓 %s（定投标的，不参与交易）", sym)
-            return False
+            return False, 0.0
 
         if state.ib is None or not state.connected:
             LOG.warning("[dry-run] 未连接 IBKR，跳过平仓: %s x%s (%s)", sym, qty, reason)
-            return False
+            return False, 0.0
 
         try:
             from ib_async import MarketOrder
@@ -130,7 +134,7 @@ class OrderExecutor:
             contract = await _qualify_contract(ib, sym)
             if contract is None:
                 LOG.warning("平仓失败: %s 无法鉴定合约", sym)
-                return False
+                return False, 0.0
 
             # 先撤该标的所有在途单（止损/限价等），防止与本次市价平仓
             # 同时成交导致超卖（卖出数量超过实际持仓）
@@ -143,11 +147,18 @@ class OrderExecutor:
             LOG.info("平仓 %s SELL x%s (%s)", sym, qty, reason)
             filled = await self._await_fill(trade, wait_sec=_FILL_WAIT_SEC)
             if not filled:
-                LOG.warning("平仓未确认成交 %s x%s (%s)", sym, qty, reason)
-            return filled
+                # 超时未成交：撤单，防止残留市价单后续意外成交导致超卖（R2-P1-3）
+                try:
+                    ib.cancelOrder(order)
+                except Exception:
+                    pass
+                LOG.warning("平仓未确认成交 %s x%s (%s)，已撤单", sym, qty, reason)
+                return False, 0.0
+            fill_price = self._fill_price(trade, 0.0)
+            return True, fill_price
         except Exception as e:
             LOG.error("平仓异常 %s: %s", sym, e)
-            return False
+            return False, 0.0
 
     # ── 持仓同步 ──────────────────────────────────────────────────
 
@@ -236,14 +247,19 @@ class OrderExecutor:
         except Exception as e:
             LOG.debug("快照现价获取失败: %s", e)
 
-    async def sync_positions(self, state) -> None:
+    async def sync_positions(self, state) -> list:
         """从 IBKR 同步实际持仓，校准本地 state.positions 的股数.
 
         只校准已知持仓的股数（不凭空新增 Position，因为本地维护了
         止损/策略等元数据）；IBKR 有而本地无的持仓仅告警。
+
+        Returns:
+            "消失的持仓" 列表（本地有但 IBKR 已无，已从 state.positions 移除）——
+            供 pipeline 结算 streak/统计。
         """
         if state.ib is None or not state.connected:
-            return
+            return []
+        vanished: list = []
         try:
             ib = state.ib
             ib_positions = await ib.reqPositionsAsync()
@@ -259,7 +275,7 @@ class OrderExecutor:
                 ib_qty = ib_map.get(sym, 0.0)
                 if ib_qty == 0:
                     LOG.warning("持仓同步: 本地有 %s 但 IBKR 已无，移除本地记录", sym)
-                    state.positions.pop(sym, None)
+                    vanished.append(state.positions.pop(sym, None))
                 elif abs(ib_qty - pos.shares) > 1e-9:
                     LOG.warning("持仓同步: %s 股数校准 %s → %s", sym, pos.shares, ib_qty)
                     pos.shares = ib_qty
@@ -272,6 +288,7 @@ class OrderExecutor:
                         LOG.warning("持仓同步: IBKR 有 %s x%s 但本地无记录（外部持仓，忽略）", sym, qty)
         except Exception as e:
             LOG.warning("持仓同步失败: %s", e)
+        return [p for p in vanished if p is not None]
 
     # ── 辅助 ───────────────────────────────────────────────────────
 

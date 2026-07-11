@@ -200,7 +200,8 @@ class RiskManager:
         """R4: VIX 首次突破 vix_halve 时触发一次减半.
 
         用 state.vix_halved 标记防止每轮重复减半：
-        - VIX > vix_halve 且尚未减半 → 触发（返回 True 并置位）
+        - VIX > vix_halve 且尚未减半 → 触发（返回 True）；vix_halved 由 pipeline
+          在至少一笔减半成交后置位（R2-P1-4，避免全失败时误标记）
         - VIX 回落到 vix_halve × vix_recovery_factor 之下 → 解除标记（滞后恢复）
         - 中间区间 → 维持现状，不重复减半
         """
@@ -216,11 +217,8 @@ class RiskManager:
                 LOG.info("R4: VIX 回落至 %.1f (< %.1f)，解除减半状态", vix, recovery_level)
             return False
 
-        # 未减半：突破阈值则触发一次
-        if vix > self.risk.vix_halve:
-            state.vix_halved = True
-            return True
-        return False
+        # 未减半：突破阈值则触发（置位交给 pipeline._halve_positions 成交后处理）
+        return vix > self.risk.vix_halve
 
     # ── R5 大盘方向 ────────────────────────────────────────────────
 

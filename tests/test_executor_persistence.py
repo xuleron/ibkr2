@@ -65,7 +65,8 @@ class TestDryRun:
         ex = OrderExecutor(RiskConfig())
         st = RuntimeState(ib=None, connected=False)
         pos = Position("AAPL", "TF", 10, 100.0, 93.0, "2026-07-08")
-        assert await ex.submit_exit(pos, "test", st) is False
+        ok, px = await ex.submit_exit(pos, "test", st)
+        assert ok is False and px == 0.0
 
     async def test_sync_positions_no_connection_noop(self):
         ex = OrderExecutor(RiskConfig())

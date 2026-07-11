@@ -38,7 +38,7 @@ class _FakeExecutor:
 
     async def submit_exit(self, pos, reason, state, exit_shares=None):
         self.exit_calls.append(pos.symbol)
-        return self.exit_ok
+        return (self.exit_ok, 100.0 if self.exit_ok else 0.0)
 
 
 def _pipeline(*, executor, positions=None, excluded=frozenset(), connected=True, adopt=True):

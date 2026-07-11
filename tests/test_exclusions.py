@@ -59,7 +59,7 @@ class TestExecutorExcludes:
         st = RuntimeState(ib=object(), connected=True)
         st.excluded_symbols = frozenset({"QQQ"})
         pos = Position("QQQ", "TF", 100, 400.0, 372.0, "2026-07-08")
-        ok = await ex.submit_exit(pos, "test", st)
+        ok, _ = await ex.submit_exit(pos, "test", st)
         assert ok is False  # 拒绝平仓
 
     async def test_submit_entry_refuses_excluded(self):
@@ -78,7 +78,8 @@ class TestExecutorExcludes:
         st.excluded_symbols = frozenset({"QQQ"})
         pos = Position("AAPL", "TF", 10, 100.0, 93.0, "2026-07-08")
         # AAPL 不在排除名单，走正常 dry-run 路径
-        assert await ex.submit_exit(pos, "test", st) is False
+        ok, _ = await ex.submit_exit(pos, "test", st)
+        assert ok is False
 
 
 class TestSPYBenchmarkUnaffected:

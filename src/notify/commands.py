@@ -42,12 +42,14 @@ _HELP = (
 class CommandListener:
     """Telegram 命令 long-poll 监听器."""
 
-    def __init__(self, state, risk, executor, notify_config, cache=None) -> None:
+    def __init__(self, state, risk, executor, notify_config, cache=None, settle_cb=None) -> None:
         self.state = state
         self.risk = risk
         self.executor = executor
         self.config = notify_config
         self.cache = cache
+        # 手动平仓结算回调（pipeline._settle_closed），用于更新 streak/ED 统计
+        self.settle_cb = settle_cb
         self.token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
         self.chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
@@ -95,8 +97,10 @@ class CommandListener:
         LOG.warning("命令: /flatten 平掉全部 %d 个持仓", len(positions))
         done, failed = [], []
         for pos in positions:
-            ok = await self.executor.submit_exit(pos, "手动/flatten", self.state)
+            ok, fill_price = await self.executor.submit_exit(pos, "手动/flatten", self.state)
             if ok:
+                pos.exit_reason = "手动/flatten"
+                self._settle(pos, fill_price)
                 self.state.positions.pop(pos.symbol, None)
                 done.append(pos.symbol)
             else:
@@ -110,11 +114,23 @@ class CommandListener:
         pos = self.state.positions.get(symbol)
         if pos is None:
             return f"无持仓: {symbol}"
-        ok = await self.executor.submit_exit(pos, "手动/close", self.state)
+        ok, fill_price = await self.executor.submit_exit(pos, "手动/close", self.state)
         if ok:
+            pos.exit_reason = "手动/close"
+            self._settle(pos, fill_price)
             self.state.positions.pop(symbol, None)
             return f"✅ 已平仓 {symbol}"
         return f"⚠️ {symbol} 平仓未确认成交（可能未连接或未成交）"
+
+    def _settle(self, pos, fill_price: float) -> None:
+        """手动平仓后结算 streak/ED 统计（复用 pipeline._settle_closed）."""
+        if self.settle_cb is None:
+            return
+        try:
+            px = fill_price if fill_price > 0 else pos.entry_price
+            self.settle_cb(pos, px)
+        except Exception:
+            LOG.debug("手动平仓结算回调失败", exc_info=True)
 
     # ── long-poll 主循环 ──────────────────────────────────────────
 

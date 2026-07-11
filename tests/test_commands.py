@@ -35,7 +35,7 @@ class _FakeExecutor:
 
     async def submit_exit(self, pos, reason, state, exit_shares=None):
         self.calls.append((pos.symbol, reason))
-        return self.ok
+        return (self.ok, 100.0 if self.ok else 0.0)
 
 
 # ── 状态摘要 ────────────────────────────────────────────────────────────
@@ -142,6 +142,16 @@ class TestDispatch:
         assert {c[0] for c in ex.calls} == {"AAPL", "MSFT"}
         assert cl.state.positions == {}
         assert "平仓完成" in out
+
+    async def test_flatten_triggers_settlement(self):
+        # /flatten 成功后应调用结算回调（更新 streak/ED 统计）
+        ex = _FakeExecutor(ok=True)
+        settled = []
+        cl = self._cl(executor=ex)
+        cl.settle_cb = lambda pos, px: settled.append((pos.symbol, px))
+        await cl.dispatch("/flatten")
+        assert {s[0] for s in settled} == {"AAPL", "MSFT"}
+        assert all(px == 100.0 for _, px in settled)  # 用成交价结算
 
     async def test_flatten_failed_keeps_position(self):
         ex = _FakeExecutor(ok=False)  # 未成交
