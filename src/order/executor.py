@@ -378,6 +378,7 @@ class OrderExecutor:
 
     async def _cancel_open_orders(self, ib, symbol: str, state=None) -> None:
         """撤销某标的的全部在途单（成交前状态），用于强平前清场防超卖."""
+        await asyncio.sleep(0)  # P2-5: 排空 ib_async 回调，避免读到过时 openTrades
         try:
             open_trades = ib.openTrades()
         except Exception as e:

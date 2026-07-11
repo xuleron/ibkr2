@@ -11,6 +11,8 @@ from __future__ import annotations
 import logging
 import os
 
+import httpx
+
 from src.common.aio import safe_create_task
 from src.config.settings import NotifyConfig
 from src.notify.telegram import send_telegram_message
@@ -25,6 +27,7 @@ class Notifier:
         self.config = config
         self.token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
         self.chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+        self._client: httpx.AsyncClient | None = None  # 复用连接池（P2-3）
 
     @property
     def enabled(self) -> bool:
@@ -39,11 +42,21 @@ class Notifier:
             return False
         if not self.enabled:
             return False
+        # 惰性初始化连接池（P2-3），复用于后续请求
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=self.config.timeout_sec)
         prefix = f"[{self.config.prefix}] " if self.config.prefix else ""
-        ok = await send_telegram_message(self.token, self.chat_id, prefix + text, self.config.timeout_sec)
+        ok = await send_telegram_message(self.token, self.chat_id, prefix + text,
+                                         self.config.timeout_sec, client=self._client)
         if ok:
             LOG.info("通知已发送: %s", text[:80])
         return ok
+
+    async def close(self) -> None:
+        """关闭通知器连接池."""
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
 
     def notify(self, text: str) -> None:
         """fire-and-forget：在运行中的事件循环里投递，无 loop 时跳过."""

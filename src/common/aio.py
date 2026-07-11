@@ -15,6 +15,7 @@ LOG = logging.getLogger(__name__)
 
 # 保持强引用，防止 fire-and-forget 任务被 GC 提前回收
 _BACKGROUND_TASKS: set[asyncio.Task] = set()
+_MAX_BACKGROUND_TASKS = 50  # P2-4: 防止短时间内累积大量未完成任务
 
 
 def _on_task_done(task: asyncio.Task) -> None:
@@ -33,6 +34,8 @@ def safe_create_task(
 
     用法与 asyncio.create_task 相同，但任务内异常会被记入日志而非静默丢弃。
     """
+    if len(_BACKGROUND_TASKS) >= _MAX_BACKGROUND_TASKS:
+        LOG.warning("后台任务堆积 %d，已达上限 %d: %s", len(_BACKGROUND_TASKS), _MAX_BACKGROUND_TASKS, name or "")
     task = asyncio.create_task(coro, name=name)
     _BACKGROUND_TASKS.add(task)
     task.add_done_callback(_on_task_done)

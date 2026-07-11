@@ -191,6 +191,14 @@ class DailyBarCache:
 
     # ── 异步接口 ──────────────────────────────────────────────────────
 
+    async def close(self) -> None:
+        """关闭缓存连接，检查点 WAL 到主库（P1-1）."""
+        if self._conn is not None:
+            await asyncio.to_thread(self._conn.execute, "PRAGMA wal_checkpoint(TRUNCATE)")
+            await asyncio.to_thread(self._conn.close)
+            self._conn = None
+            LOG.info("缓存数据库已关闭")
+
     async def init(self) -> None:
         """初始化数据库表和索引."""
         await asyncio.to_thread(self._init_schema)

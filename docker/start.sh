@@ -259,11 +259,18 @@ if [ "$_gw_already_running" = false ]; then
       /home/ibgateway/scripts/run.sh
   }
 
-  # Gateway 守护循环：run.sh 退出后自动重启
+  # Gateway 守护循环：run.sh 退出后自动重启，每 3 次通知用户（P1-3）
+  _gw_restarts=0
   _gw_daemon() {
     while true; do
       _gw_launch
-      echo "[$(date)] Gateway 已退出，10 秒后自动重启..."
+      _gw_restarts=$((_gw_restarts + 1))
+      echo "[$(date)] Gateway 已退出 (restart #${_gw_restarts})，10 秒后自动重启..."
+      if [ $((_gw_restarts % 3)) -eq 0 ]; then
+        curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+          -d "chat_id=${TELEGRAM_CHAT_ID}" \
+          -d "text=⚠️ IB Gateway 已重启 ${_gw_restarts} 次（最近一次）" 2>/dev/null || true
+      fi
       sleep 10
     done
   }

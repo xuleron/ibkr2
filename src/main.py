@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import signal
 import sys
 from pathlib import Path
@@ -134,7 +135,11 @@ async def _run() -> None:
     except NotImplementedError:
         pass
 
-    # ── 7. 运行（管线 + 命令监听器并发）──────────────────────────────
+    # ── 7. 清理敏感凭据（P1-4）─────────────────────────────────────────
+    for _key in ("IBKR_PASS", "TWS_TOTP_SECRET", "OPENAI_API_KEY"):
+        os.environ.pop(_key, None)
+
+    # ── 8. 运行（管线 + 命令监听器并发）──────────────────────────────
     try:
         await asyncio.gather(
             pipeline.run_forever(),
@@ -144,6 +149,8 @@ async def _run() -> None:
         listener_stop.set()
         LOG.info("正在退出，持久化状态...")
         state.save_positions(ROOT / "data" / "positions.json")
+        await cache.close()  # P1-1: WAL checkpoint + 关闭连接
+        await notifier.close()  # P2-3: 关闭通知器连接池
         if conn_mgr.is_connected:
             conn_mgr.disconnect()
         LOG.info("ibkr2 已退出")
