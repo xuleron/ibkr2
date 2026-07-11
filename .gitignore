@@ -35,6 +35,7 @@ data/*.sqlite
 data/*.sqlite-shm
 data/*.sqlite-wal
 data/*.json
+data/default/
 !data/.gitkeep
 
 # Docker
