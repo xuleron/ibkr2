@@ -18,6 +18,35 @@ from src.strategy.base import EntrySignal, Position
 
 LOG = logging.getLogger(__name__)
 
+# 无 PDT 限制的哨兵值（IBKR 返回 -1 时）
+PDT_UNLIMITED = 999
+
+
+def _parse_day_trades_remaining(value: object) -> int | None:
+    """解析 IBKR DayTradesRemaining 字段.
+
+    IBKR 可能返回：
+    - 纯整数字符串 "3"
+    - 元组字符串 "(3,3,3,3,3)"（未来 5 日各自剩余，取首项）
+    - "-1" 表示未受 PDT 限制 → 返回 PDT_UNLIMITED
+    无法解析返回 None。
+    """
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    if s.startswith("(") and s.endswith(")"):
+        inner = s[1:-1].strip()
+        if not inner:
+            return None
+        s = inner.split(",")[0].strip()
+    try:
+        n = int(float(s))
+    except ValueError:
+        return None
+    return PDT_UNLIMITED if n < 0 else n
+
 
 @dataclass
 class SizedOrder:
@@ -292,18 +321,29 @@ class RiskManager:
     async def _day_trades_remaining(self, state) -> int | None:
         """从 IBKR accountSummary 读取剩余日内交易次数.
 
+        处理要点（对齐 ibkr-ai-quant）：
+        - 多账号：按 account_id 过滤，避免读到别的账号/汇总行
+        - tuple 格式：IBKR 可能返回 "(a,b,c,...)"，取首项
+        - -1：IBKR 表示"无 PDT 限制/未跟踪"，此处返回一个大值(999)代表不受限
+
         Returns:
-            剩余次数；无法获取时返回 None。
+            剩余次数（999=无限制）；无法获取时返回 None。
         """
         if state.ib is None or not state.connected:
             return None
         try:
             summary = await state.ib.accountSummaryAsync()
+            raw = None
             for row in summary:
-                if row.tag == "DayTradesRemaining":
-                    # IBKR: -1 表示无限制
-                    val = int(float(row.value))
-                    return 99 if val < 0 else val
+                if row.tag != "DayTradesRemaining":
+                    continue
+                if self.account_id and getattr(row, "account", "") not in ("", self.account_id):
+                    continue
+                raw = row.value
+                break
+            parsed = _parse_day_trades_remaining(raw)
+            LOG.debug("DayTradesRemaining raw=%r parsed=%s (account=%s)", raw, parsed, self.account_id or "*")
+            return parsed
         except Exception as e:
             LOG.debug("获取 DayTradesRemaining 失败: %s", e)
         return None

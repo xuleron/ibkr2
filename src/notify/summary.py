@@ -92,7 +92,13 @@ async def build_status_summary(state, risk, *, connected: bool | None = None) ->
     except Exception:
         pass
     lines.append("🔄 Risk:")
-    lines.append(f"  PDT day-trades remaining: {dtr if dtr is not None else '—'}")
+    if dtr is None:
+        dtr_str = "—"
+    elif dtr >= 999:
+        dtr_str = "unlimited (≥$25k or PDT off)"
+    else:
+        dtr_str = str(dtr)
+    lines.append(f"  PDT day-trades remaining: {dtr_str}")
     lines.append(f"  Streak: {state.streak} (size×{getattr(state, 'r7_size_mult', 1.0):.2f})")
     lines.append(f"  VIX: {state.vix:.1f}" if state.vix else "  VIX: —")
     flags = []

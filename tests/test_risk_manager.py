@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from src.config.settings import AccountConfig, RiskConfig
-from src.risk.manager import RiskManager, SizedOrder
+from src.risk.manager import PDT_UNLIMITED, RiskManager, SizedOrder, _parse_day_trades_remaining
 from src.runtime.state import RuntimeState
 from src.strategy.base import EntrySignal, Position
 from tests.conftest import make_ohlcv
@@ -281,6 +281,65 @@ class TestPDT:
         with patch.object(RiskManager, "_day_trades_remaining", return_value=0):
             orders = await _gate(rm, [_sig()], st)
         assert orders == []
+
+
+# ── DayTradesRemaining 解析 ─────────────────────────────────────────────
+
+
+class TestParseDayTrades:
+    def test_plain_int(self):
+        assert _parse_day_trades_remaining("3") == 3
+        assert _parse_day_trades_remaining("0") == 0
+
+    def test_tuple_format_takes_first(self):
+        # IBKR 常返回 "(3,3,3,3,3)" —— 旧实现 int(float()) 会抛异常
+        assert _parse_day_trades_remaining("(3,3,3,3,3)") == 3
+        assert _parse_day_trades_remaining("(2, 2, 2)") == 2
+
+    def test_negative_means_unlimited(self):
+        assert _parse_day_trades_remaining("-1") == PDT_UNLIMITED
+        assert _parse_day_trades_remaining("(-1,-1,-1)") == PDT_UNLIMITED
+
+    def test_float_string(self):
+        assert _parse_day_trades_remaining("3.0") == 3
+
+    def test_none_and_empty(self):
+        assert _parse_day_trades_remaining(None) is None
+        assert _parse_day_trades_remaining("") is None
+        assert _parse_day_trades_remaining("()") is None
+        assert _parse_day_trades_remaining("garbage") is None
+
+
+class TestDayTradesRemainingLive:
+    """用假 IB 验证多账号过滤 + tuple 解析端到端."""
+
+    class _Row:
+        def __init__(self, tag, value, account=""):
+            self.tag = tag
+            self.value = value
+            self.account = account
+
+    class _IB:
+        def __init__(self, rows):
+            self._rows = rows
+
+        async def accountSummaryAsync(self):
+            return self._rows
+
+    async def test_filters_account_and_parses_tuple(self):
+        rm = RiskManager(RiskConfig(), AccountConfig(), account_id="U222")
+        rows = [
+            self._Row("DayTradesRemaining", "(0,0,0)", "U111"),   # 别的账号
+            self._Row("DayTradesRemaining", "(3,3,3,3,3)", "U222"),  # 目标账号
+        ]
+        st = _state(connected=True, ib=self._IB(rows))
+        assert await rm._day_trades_remaining(st) == 3
+
+    async def test_paper_unlimited(self):
+        rm = RiskManager(RiskConfig(), AccountConfig(), account_id="")
+        rows = [self._Row("DayTradesRemaining", "-1", "DU123")]
+        st = _state(connected=True, ib=self._IB(rows))
+        assert await rm._day_trades_remaining(st) == PDT_UNLIMITED
 
 
 # ── R4 VIX 减半滞后 ─────────────────────────────────────────────────────
