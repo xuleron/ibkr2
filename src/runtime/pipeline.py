@@ -193,7 +193,9 @@ class TradingPipeline:
                     await self._post_market()
                     await self._sleep(300)
                 else:  # CLOSED
-                    await self._sleep(300)
+                    # 休市期间也保持连接：断线则重连（否则周末/盘后断开后永不重连）
+                    await self._ensure_connected()
+                    await self._sleep(self.settings.loop.reconnect_interval_sec)
             except Exception:
                 LOG.exception("管线循环异常，继续下一轮")
                 await self._sleep(30)

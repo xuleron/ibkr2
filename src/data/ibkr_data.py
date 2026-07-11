@@ -40,6 +40,9 @@ class IBKRConnectionManager:
 
         LOG.info("正在连接 IBKR: %s:%s client_id=%s", host, port, client_id)
         try:
+            # 重连前先断开残留会话，释放 clientId（否则 Gateway 可能报 client id 已占用）
+            if self.ib.isConnected():
+                self.ib.disconnect()
             await self.ib.connectAsync(
                 host=host,
                 port=port,
