@@ -1,0 +1,176 @@
+"""IBKR 订单执行 — 限价单 + 滑点模拟 + 重试撤单 + 持仓同步.
+
+设计文档 §1.3 / §3.2：
+- Paper 成交乐观 → 买入限价加 0.2% 滑点
+- 限价单尝试 3 次后撤单，标记该标的当日不重试
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from src.config.settings import RiskConfig
+from src.risk.manager import SizedOrder
+from src.runtime.clock import now_et
+from src.strategy.base import Position
+
+LOG = logging.getLogger(__name__)
+
+# 每次限价挂单后等待成交的秒数
+_FILL_WAIT_SEC = 20
+_MAX_ATTEMPTS = 3
+
+
+class OrderExecutor:
+    """IBKR 订单执行器."""
+
+    def __init__(self, risk: RiskConfig) -> None:
+        self.risk = risk
+
+    # ── 建仓 ───────────────────────────────────────────────────────
+
+    async def submit_entry(self, order: SizedOrder, state) -> Position | None:
+        """提交限价买单，成交后返回 Position；失败返回 None 并标记当日不重试.
+
+        dry-run（未连接 IBKR）时只记录日志，不返回持仓。
+        """
+        sig = order.signal
+        sym = sig.symbol.upper()
+
+        if state.ib is None or not state.connected:
+            LOG.warning("[dry-run] 未连接 IBKR，跳过下单: %s x%d @~%.2f", sym, order.shares, sig.entry_price)
+            return None
+
+        try:
+            from ib_async import LimitOrder
+
+            from src.data.ibkr_data import _qualify_contract
+
+            ib = state.ib
+            contract = await _qualify_contract(ib, sym)
+            if contract is None:
+                LOG.warning("下单失败: %s 无法鉴定合约", sym)
+                state.no_retry_today.add(sym)
+                return None
+
+            for attempt in range(1, _MAX_ATTEMPTS + 1):
+                # 买入向上滑点，提高成交概率
+                limit_price = round(sig.entry_price * (1.0 + self.risk.slippage_pct), 2)
+                lmt = LimitOrder("BUY", order.shares, limit_price)
+                trade = ib.placeOrder(contract, lmt)
+                LOG.info("下单 %s BUY x%d @%.2f (第 %d/%d 次)", sym, order.shares, limit_price, attempt, _MAX_ATTEMPTS)
+
+                filled = await self._await_fill(trade)
+                if filled:
+                    fill_price = self._fill_price(trade, limit_price)
+                    pos = Position(
+                        symbol=sym,
+                        strategy=sig.strategy,
+                        shares=order.shares,
+                        entry_price=fill_price,
+                        stop_price=order.adjusted_stop,
+                        entry_date=now_et().strftime("%Y-%m-%d"),
+                        high_water_mark=fill_price,
+                        r_unit=abs(fill_price - order.adjusted_stop),
+                        meta=dict(sig.meta),
+                    )
+                    LOG.info("✓ 成交 %s x%d @%.2f stop=%.2f", sym, order.shares, fill_price, order.adjusted_stop)
+                    return pos
+
+                # 未成交 → 撤单重挂
+                try:
+                    ib.cancelOrder(lmt)
+                except Exception:
+                    pass
+                LOG.info("%s 第 %d 次未成交，撤单", sym, attempt)
+
+            # 3 次均未成交
+            state.no_retry_today.add(sym)
+            LOG.warning("✗ %s 尝试 %d 次未成交，当日不再重试", sym, _MAX_ATTEMPTS)
+            return None
+
+        except Exception as e:
+            LOG.error("下单异常 %s: %s", sym, e)
+            state.no_retry_today.add(sym)
+            return None
+
+    # ── 平仓 ───────────────────────────────────────────────────────
+
+    async def submit_exit(self, position: Position, reason: str, state, exit_shares: int | None = None) -> bool:
+        """市价平仓（或部分减仓），返回是否成交."""
+        sym = position.symbol.upper()
+        qty = exit_shares if exit_shares else position.shares
+
+        if state.ib is None or not state.connected:
+            LOG.warning("[dry-run] 未连接 IBKR，跳过平仓: %s x%d (%s)", sym, qty, reason)
+            return False
+
+        try:
+            from ib_async import MarketOrder
+
+            from src.data.ibkr_data import _qualify_contract
+
+            ib = state.ib
+            contract = await _qualify_contract(ib, sym)
+            if contract is None:
+                LOG.warning("平仓失败: %s 无法鉴定合约", sym)
+                return False
+
+            order = MarketOrder("SELL", qty)
+            trade = ib.placeOrder(contract, order)
+            LOG.info("平仓 %s SELL x%d (%s)", sym, qty, reason)
+            await self._await_fill(trade, wait_sec=_FILL_WAIT_SEC)
+            return True
+        except Exception as e:
+            LOG.error("平仓异常 %s: %s", sym, e)
+            return False
+
+    # ── 持仓同步 ──────────────────────────────────────────────────
+
+    async def sync_positions(self, state) -> None:
+        """从 IBKR 同步实际持仓，校准本地 state.positions 的股数.
+
+        只校准已知持仓的股数（不凭空新增 Position，因为本地维护了
+        止损/策略等元数据）；IBKR 有而本地无的持仓仅告警。
+        """
+        if state.ib is None or not state.connected:
+            return
+        try:
+            ib = state.ib
+            ib_positions = await ib.reqPositionsAsync()
+            ib_map = {p.contract.symbol.upper(): int(p.position) for p in ib_positions if int(p.position) != 0}
+
+            for sym, pos in list(state.positions.items()):
+                ib_qty = ib_map.get(sym, 0)
+                if ib_qty == 0:
+                    LOG.warning("持仓同步: 本地有 %s 但 IBKR 已无，移除本地记录", sym)
+                    state.positions.pop(sym, None)
+                elif ib_qty != pos.shares:
+                    LOG.warning("持仓同步: %s 股数校准 %d → %d", sym, pos.shares, ib_qty)
+                    pos.shares = ib_qty
+
+            for sym, qty in ib_map.items():
+                if sym not in state.positions:
+                    LOG.warning("持仓同步: IBKR 有 %s x%d 但本地无记录（外部持仓，忽略）", sym, qty)
+        except Exception as e:
+            LOG.warning("持仓同步失败: %s", e)
+
+    # ── 辅助 ───────────────────────────────────────────────────────
+
+    async def _await_fill(self, trade, wait_sec: int = _FILL_WAIT_SEC) -> bool:
+        """轮询订单状态，成交返回 True."""
+        for _ in range(wait_sec):
+            await asyncio.sleep(1)
+            status = trade.orderStatus.status
+            if status == "Filled":
+                return True
+            if status in ("Cancelled", "ApiCancelled", "Inactive"):
+                return False
+        return trade.orderStatus.status == "Filled"
+
+    @staticmethod
+    def _fill_price(trade, fallback: float) -> float:
+        """取成交均价，无则用限价兜底."""
+        avg = getattr(trade.orderStatus, "avgFillPrice", 0) or 0
+        return float(avg) if avg > 0 else fallback

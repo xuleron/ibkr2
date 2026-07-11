@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
   ibgateway:
     image: ghcr.io/unusualalpha/ib-gateway-docker:latest

@@ -44,6 +44,69 @@ class LogsConfig(BaseModel):
     dir: str = "logs"
 
 
+class AccountConfig(BaseModel):
+    """账户资金配置."""
+
+    # 是否从 IBKR 实时净值取总资金；否则用 fallback_equity
+    use_ibkr_equity: bool = True
+    # 无法连 IBKR 时的兜底总资金（美元）
+    fallback_equity: float = Field(gt=0, default=5000.0)
+
+
+class RiskConfig(BaseModel):
+    """R1-R8 风控配置."""
+
+    # R1: 单笔风险占总资金比例
+    per_trade_pct: float = Field(gt=0, le=0.1, default=0.02)
+    # R1: 单笔最大占用资金上限（paper 防 $1M 乱开仓）
+    max_position_capital: float = Field(gt=0, default=5000.0)
+    # R2: 当日最大亏损比例，超过则熔断
+    max_daily_loss_pct: float = Field(gt=0, le=0.5, default=0.04)
+    # R3: 最大同时持仓数
+    max_positions: int = Field(ge=1, le=50, default=5)
+    # R4: VIX 拒绝/减半阈值
+    vix_reject: float = Field(gt=0, default=30.0)
+    vix_halve: float = Field(gt=0, default=40.0)
+    # R6: 同行业最大持仓数
+    max_per_sector: int = Field(ge=1, le=20, default=2)
+    # R7: 连亏降仓乘数
+    losing_streak_3_mult: float = Field(gt=0, le=1, default=0.75)
+    losing_streak_5_mult: float = Field(gt=0, le=1, default=0.5)
+    # R8: 周五禁开新仓的时间 (ET, HH:MM)
+    friday_cutoff: str = "14:00"
+    # 全局: 收盘前禁开新仓时间 (ET, HH:MM)
+    market_close_cutoff: str = "15:30"
+    # 成交滑点模拟 (paper)
+    slippage_pct: float = Field(ge=0, le=0.05, default=0.002)
+
+    # PDT (Pattern Day Trader) 限制开关.
+    # 法规上 PDT 限制已取消，IBKR 升级中很快也会取消。
+    # 届时将此项设为 false 即可完全跳过 PDT 检查（唯一开关）。
+    pdt_enabled: bool = True
+    # PDT 仅对净值低于此额度的账户生效 (美元)
+    pdt_min_equity: float = Field(gt=0, default=25000.0)
+
+
+class LLMConfig(BaseModel):
+    """LLM 财报判断配置 (api_key 走环境变量)."""
+
+    enabled: bool = True
+    provider: Literal["openai", "claude", "gemini", "deepseek"] = "openai"
+    model: str = "gpt-4o-mini"
+    fallback_provider: Literal["openai", "claude", "gemini", "deepseek", ""] = "claude"
+    timeout_sec: float = Field(gt=0, le=60, default=5.0)
+
+
+class LoopConfig(BaseModel):
+    """时序管线循环间隔 (秒)."""
+
+    active_interval_sec: int = Field(ge=10, le=3600, default=120)
+    base_window_interval_sec: int = Field(ge=10, le=3600, default=300)
+    rescan_interval_sec: int = Field(ge=60, le=14400, default=1800)
+    # 断连重试间隔
+    reconnect_interval_sec: int = Field(ge=10, le=600, default=120)
+
+
 class Settings(BaseModel):
     """顶层配置模型."""
 
@@ -51,3 +114,7 @@ class Settings(BaseModel):
     data: DataConfig = Field(default_factory=DataConfig)
     universe: UniverseConfig = Field(default_factory=UniverseConfig)
     logs: LogsConfig = Field(default_factory=LogsConfig)
+    account: AccountConfig = Field(default_factory=AccountConfig)
+    risk: RiskConfig = Field(default_factory=RiskConfig)
+    llm: LLMConfig = Field(default_factory=LLMConfig)
+    loop: LoopConfig = Field(default_factory=LoopConfig)

@@ -6,6 +6,7 @@ trend_follow:
   take_profit_r: 3.0                   # 3R 止盈
   sma50_death_cross_exit: true         # 死叉退出
   sma50_3day_below_exit: true          # 连续3日跌破SMA50退出
+  rvol_divergence_threshold: 0.8       # 跌破SMA20且RVOL<此值→量价背离退出
 
 event_driven:
   position_pct: 0.2                    # 占总仓位比例
@@ -15,3 +16,4 @@ event_driven:
   entry_window_start: "10:00"          # 入场窗口开始(ET)
   entry_window_end: "11:00"            # 入场窗口结束(ET)
   trend_opposite_size_mult: 0.5        # 趋势反向时仓位减半
+  trend_opposite_stop_pct: 0.04        # 趋势反向时止损收紧至 4%

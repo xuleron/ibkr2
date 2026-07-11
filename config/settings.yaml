@@ -24,3 +24,36 @@ logs:
   level: "INFO"
   format: "text"
   dir: "logs"
+
+account:
+  use_ibkr_equity: true          # 从 IBKR NetLiquidation 取总资金
+  fallback_equity: 5000.0        # 无法连 IBKR 时的兜底总资金
+
+risk:
+  per_trade_pct: 0.02            # R1 单笔风险 2%
+  max_position_capital: 5000.0   # R1 单笔占用资金上限 (paper 防乱开仓)
+  max_daily_loss_pct: 0.04       # R2 当日亏损熔断 4%
+  max_positions: 5              # R3 最大持仓数
+  vix_reject: 30.0               # R4 VIX 拒绝阈值
+  vix_halve: 40.0                # R4 VIX 强制减半阈值
+  max_per_sector: 2             # R6 同行业上限
+  losing_streak_3_mult: 0.75     # R7 连亏3笔降仓
+  losing_streak_5_mult: 0.5      # R7 连亏5笔降仓
+  friday_cutoff: "14:00"         # R8 周五禁开新仓时间
+  market_close_cutoff: "15:30"   # 收盘前禁开新仓时间
+  slippage_pct: 0.002            # 成交滑点模拟 0.2%
+  pdt_enabled: true              # PDT 限制开关；法规已取消，IBKR 放开后设 false 即可跳过
+  pdt_min_equity: 25000.0        # PDT 仅对净值低于此额度的账户生效
+
+llm:
+  enabled: true
+  provider: "openai"             # openai / claude / gemini / deepseek
+  model: "gpt-4o-mini"
+  fallback_provider: "claude"
+  timeout_sec: 5.0
+
+loop:
+  active_interval_sec: 120       # ACTIVE 循环间隔
+  base_window_interval_sec: 300  # BASE_WINDOW 循环间隔
+  rescan_interval_sec: 1800      # 全市场重扫间隔
+  reconnect_interval_sec: 120    # 断连重试间隔

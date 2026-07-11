@@ -26,6 +26,9 @@ pip install -r requirements.txt
 # 配置环境变量
 cp .env.example .env
 # 编辑 .env 填入你的 IBKR 连接信息
+# 如需启用 LLM 财报判断，填入对应 provider 的 API key
+# (OPENAI_API_KEY / CLAUDE_API_KEY / GEMINI_API_KEY / DEEPSEEK_API_KEY)
+# 主/备 provider 在 config/settings.yaml 的 llm 段选择；未配置 key 时事件驱动自动回退纯价格信号
 ```
 
 ### 启动 IB Gateway
@@ -54,15 +57,15 @@ ibkr2/
 │   ├── config/                 # 配置体系 (Pydantic + YAML)
 │   ├── data/                   # 数据层 (IBKR + yfinance + 缓存)
 │   ├── screener/               # 筛选 (宇宙 + 指标)
-│   ├── strategy/               # 策略 (Phase 4)
-│   ├── risk/                   # 风控 (Phase 3)
-│   ├── llm/                    # LLM (Phase 5)
-│   ├── order/                  # 下单 (Phase 3)
-│   ├── runtime/                # 运行时 (时钟 + 状态)
+│   ├── strategy/               # 策略 (趋势追踪 + 事件驱动)
+│   ├── risk/                   # 风控 (R1-R8)
+│   ├── llm/                    # LLM 财报判断 (4 家 provider)
+│   ├── order/                  # 下单执行
+│   ├── runtime/                # 运行时 (时钟 + 状态 + 时序管线)
 │   └── common/                 # 通用 (日志 + 异常)
 ├── config/                     # YAML 配置文件
 ├── docker/                     # Docker 部署
-├── data/                       # SQLite 缓存
+├── data/                       # SQLite 缓存 + 持仓/候选池/统计快照
 └── logs/                       # 运行日志
 ```
 
@@ -70,12 +73,12 @@ ibkr2/
 
 | 阶段 | 内容 | 状态 |
 |------|------|------|
-| Phase 1 | 项目骨架 + IBKR连接 + 数据拉取 + 日线缓存 | 🔄 进行中 |
-| Phase 2 | 全市场扫描 + 趋势追踪3条件 + 候选池 | ⏳ 待开始 |
-| Phase 3 | 风控 R1-R8 + 订单执行 | ⏳ 待开始 |
-| Phase 4 | 时序管线 + 趋势追踪入场/退出 | ⏳ 待开始 |
-| Phase 5 | 财报日历 + 事件驱动 + LLM 模块 | ⏳ 待开始 |
-| Phase 6 | Docker 化 + 日志 + 部署检查 | ⏳ 待开始 |
+| Phase 1 | 项目骨架 + IBKR连接 + 数据拉取 + 日线缓存 | ✅ 完成 |
+| Phase 2 | 全市场扫描 + 趋势追踪3条件 + 候选池 | ✅ 完成 |
+| Phase 3 | 风控 R1-R8 + 订单执行 | ✅ 完成 |
+| Phase 4 | 时序管线 + 趋势追踪入场/退出 | ✅ 完成 |
+| Phase 5 | 财报日历 + 事件驱动 + LLM 模块 | ✅ 完成 |
+| Phase 6 | Docker 化 + 日志 + 部署检查 | ✅ 完成 |
 
 ## 策略概览
 

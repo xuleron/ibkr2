@@ -1,0 +1,291 @@
+"""风控管理器 — R1-R8 门控 (设计文档 §5).
+
+所有 EntrySignal 必经 gate()，策略无权绕过。
+门控顺序：R1(定仓) → R2(当日亏损) → R3(持仓上限/排队) → R4(VIX)
+        → R5(大盘) → R6(行业) → R7(连亏降仓) → R8(周五/收盘前)
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime, time
+
+from src.config.settings import AccountConfig, RiskConfig
+from src.runtime.clock import now_et
+from src.screener.indicators import sma, slope
+from src.strategy.base import EntrySignal, Position
+
+LOG = logging.getLogger(__name__)
+
+
+@dataclass
+class SizedOrder:
+    """通过风控、已定仓的订单."""
+
+    signal: EntrySignal
+    shares: int
+    adjusted_stop: float
+    notes: str = ""
+
+
+class RiskManager:
+    """R1-R8 风控门控."""
+
+    def __init__(self, risk: RiskConfig, account: AccountConfig) -> None:
+        self.risk = risk
+        self.account = account
+
+    # ── 主入口 ─────────────────────────────────────────────────────
+
+    async def gate(
+        self,
+        signals: list[EntrySignal],
+        state,  # RuntimeState
+    ) -> list[SizedOrder]:
+        """对入场信号列表逐条应用 R1-R8，返回可下单列表.
+
+        排队 (R3) 的信号会推入 state.pending_queue。
+        """
+        if not signals:
+            return []
+
+        equity = await self._get_equity(state)
+        state.current_equity = equity
+        if state.day_start_equity <= 0:
+            state.day_start_equity = equity
+
+        # R2: 当日亏损熔断（全局）
+        if self._daily_loss_halt(state):
+            state.risk_halted = True
+            LOG.warning("R2 熔断: 当日亏损超 %.0f%%，拒绝所有新信号", self.risk.max_daily_loss_pct * 100)
+            return []
+
+        # R4: VIX 全局判断
+        vix = state.vix
+        if vix and vix > self.risk.vix_reject:
+            LOG.warning("R4: VIX=%.1f > %.0f，拒绝所有新信号", vix, self.risk.vix_reject)
+            return []
+
+        # R5: 大盘方向（全局）
+        if self._market_bearish(state):
+            LOG.warning("R5: SPY 处于 200SMA 下方且 SMA50 向下，拒绝所有新信号")
+            return []
+
+        # R8: 周五 14:00 后 / 收盘前禁开新仓（全局）
+        if self._time_cutoff():
+            LOG.info("R8: 处于禁开新仓时间窗，拒绝所有新信号")
+            return []
+
+        # PDT: 日内交易次数不足时拒绝所有新信号（唯一入口）
+        if not await self.pdt_allows_entry(state):
+            LOG.warning("PDT: 剩余日内交易次数不足，拒绝所有新信号")
+            return []
+
+        # R7: 连亏降仓乘数
+        streak_mult = self._streak_multiplier(state)
+
+        # 逐信号定仓 + 逐票门控
+        orders: list[SizedOrder] = []
+        # 当前占用与行业统计（含本轮已批准的）
+        sector_counts = self._sector_counts(state)
+        open_count = len(state.positions)
+
+        for sig in sorted(signals, key=lambda s: s.score, reverse=True):
+            sym = sig.symbol.upper()
+
+            # 已持仓/已排队/当日不重试
+            if sym in state.positions or sym in state.no_retry_today:
+                continue
+
+            # R3: 持仓上限 → 排队（不拒绝）
+            if open_count + len(orders) >= self.risk.max_positions:
+                if sig not in state.pending_queue:
+                    state.pending_queue.append(sig)
+                LOG.info("R3: 持仓已满 (%d)，%s 进入排队", self.risk.max_positions, sym)
+                continue
+
+            # R6: 同行业上限
+            sector = state.sector_map.get(sym)
+            if sector:
+                if sector_counts.get(sector, 0) >= self.risk.max_per_sector:
+                    LOG.info("R6: 行业 %s 已达上限 %d，拒绝 %s", sector, self.risk.max_per_sector, sym)
+                    continue
+
+            # ED 趋势反向减半（信号 meta 里的 size_mult）
+            size_mult = float(sig.meta.get("size_mult", 1.0)) * streak_mult
+
+            # R1: 定仓
+            shares = self._r1_shares(sig, equity, size_mult)
+            if shares < 1:
+                LOG.info("R1: %s 计算股数 < 1，跳过 (entry=%.2f risk/share=%.2f)",
+                         sym, sig.entry_price, sig.risk_per_share)
+                continue
+
+            orders.append(SizedOrder(signal=sig, shares=shares, adjusted_stop=sig.stop_price,
+                                     notes=f"size_mult={size_mult:.2f}"))
+            if sector:
+                sector_counts[sector] = sector_counts.get(sector, 0) + 1
+
+        state.risk_halted = False
+        LOG.info("风控门控: 输入=%d 通过=%d 排队=%d equity=%.0f streak_mult=%.2f",
+                 len(signals), len(orders), len(state.pending_queue), equity, streak_mult)
+        return orders
+
+    # ── R1 定仓 ────────────────────────────────────────────────────
+
+    def _r1_shares(self, sig: EntrySignal, equity: float, size_mult: float) -> int:
+        """R1: shares = min(risk预算/每股风险, 资金上限/价格)."""
+        risk_per_share = sig.risk_per_share
+        if risk_per_share <= 0 or sig.entry_price <= 0:
+            return 0
+
+        # 风险预算 = 总资金 × 单笔风险% × 降仓乘数
+        risk_budget = equity * self.risk.per_trade_pct * size_mult
+        shares_by_risk = risk_budget / risk_per_share
+
+        # 资金占用上限
+        cap = min(self.risk.max_position_capital, equity) * size_mult
+        shares_by_capital = cap / sig.entry_price
+
+        return int(min(shares_by_risk, shares_by_capital))
+
+    # ── R2 当日亏损 ────────────────────────────────────────────────
+
+    def _daily_loss_halt(self, state) -> bool:
+        if state.day_start_equity <= 0:
+            return False
+        loss_pct = (state.day_start_equity - state.current_equity) / state.day_start_equity
+        return loss_pct >= self.risk.max_daily_loss_pct
+
+    # ── R4 VIX 减半（对现有持仓）─────────────────────────────────────
+
+    def should_halve_positions(self, state) -> bool:
+        """R4: VIX > vix_halve 时强制减半现有持仓."""
+        return bool(state.vix and state.vix > self.risk.vix_halve)
+
+    # ── R5 大盘方向 ────────────────────────────────────────────────
+
+    def _market_bearish(self, state) -> bool:
+        spy = state.spy_df
+        if spy is None or spy.empty or "close" not in spy.columns or len(spy) < 200:
+            return False  # 数据不足不拦截
+        close = spy["close"]
+        sma200 = sma(close, 200).dropna()
+        sma50 = sma(close, 50).dropna()
+        if sma200.empty or len(sma50) < 3:
+            return False
+        below_200 = close.iloc[-1] < sma200.iloc[-1]
+        sma50_down = slope(sma50, 3) < 0
+        return bool(below_200 and sma50_down)
+
+    # ── R6 行业统计 ────────────────────────────────────────────────
+
+    def _sector_counts(self, state) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for sym in state.positions:
+            sec = state.sector_map.get(sym)
+            if sec:
+                counts[sec] = counts.get(sec, 0) + 1
+        return counts
+
+    # ── R7 连亏降仓 ────────────────────────────────────────────────
+
+    def _streak_multiplier(self, state) -> float:
+        """连亏 3 笔 ×0.75，连亏 5 笔 ×0.5；连胜由管线在成交结算时重置 streak."""
+        losing = -state.streak if state.streak < 0 else 0
+        if losing >= 5:
+            return self.risk.losing_streak_5_mult
+        if losing >= 3:
+            return self.risk.losing_streak_3_mult
+        return 1.0
+
+    # ── R8 时间窗 ──────────────────────────────────────────────────
+
+    def _time_cutoff(self) -> bool:
+        now = now_et()
+        # 收盘前禁开新仓
+        close_cut = self._parse_time(self.risk.market_close_cutoff)
+        if now.timetz().replace(tzinfo=None) >= close_cut:
+            return True
+        # 周五 14:00 后
+        if now.weekday() == 4:  # 周五
+            fri_cut = self._parse_time(self.risk.friday_cutoff)
+            if now.timetz().replace(tzinfo=None) >= fri_cut:
+                return True
+        return False
+
+    @staticmethod
+    def _parse_time(hhmm: str) -> time:
+        parts = hhmm.split(":")
+        return time(int(parts[0]), int(parts[1]) if len(parts) > 1 else 0)
+
+    # ── PDT (Pattern Day Trader) ───────────────────────────────────
+
+    async def pdt_allows_entry(self, state) -> bool:
+        """唯一的 PDT 检查入口 —— 所有 PDT 判断都走此方法.
+
+        返回 True 表示 PDT 规则允许开新仓。
+
+        背景：法规上 PDT 限制已取消，IBKR 升级中很快也会取消。
+        届时把 config 的 risk.pdt_enabled 设为 false 即可整体跳过；
+        若 IBKR 彻底取消，可直接让本方法恒定 return True。
+        **不要在别处散落 PDT 逻辑**，只维护此方法。
+
+        当前实现：
+        - 开关关闭 → 直接放行
+        - 账户净值 ≥ pdt_min_equity（默认 $25k）→ 不受 PDT 约束，放行
+        - 否则读取 IBKR 的 DayTradesRemaining，<= 0 则拒绝
+        - 无法获取（未连接/paper/异常）→ 放行（不因数据缺失误伤）
+        """
+        if not self.risk.pdt_enabled:
+            return True
+
+        # 高净值账户不受 PDT 限制
+        equity = state.current_equity or await self._get_equity(state)
+        if equity >= self.risk.pdt_min_equity:
+            return True
+
+        remaining = await self._day_trades_remaining(state)
+        if remaining is None:
+            # 拿不到官方数据时不拦截（避免误伤），仅告警
+            LOG.debug("PDT: 无法获取 DayTradesRemaining，默认放行")
+            return True
+        return remaining > 0
+
+    async def _day_trades_remaining(self, state) -> int | None:
+        """从 IBKR accountSummary 读取剩余日内交易次数.
+
+        Returns:
+            剩余次数；无法获取时返回 None。
+        """
+        if state.ib is None or not state.connected:
+            return None
+        try:
+            summary = await state.ib.accountSummaryAsync()
+            for row in summary:
+                if row.tag == "DayTradesRemaining":
+                    # IBKR: -1 表示无限制
+                    val = int(float(row.value))
+                    return 99 if val < 0 else val
+        except Exception as e:
+            LOG.debug("获取 DayTradesRemaining 失败: %s", e)
+        return None
+
+    # ── 总资金 ─────────────────────────────────────────────────────
+
+    async def _get_equity(self, state) -> float:
+        """获取总资金：优先 IBKR NetLiquidation，失败用 fallback."""
+        if not self.account.use_ibkr_equity or state.ib is None or not state.connected:
+            return self.account.fallback_equity
+        try:
+            ib = state.ib
+            summary = await ib.accountSummaryAsync()
+            for row in summary:
+                if row.tag == "NetLiquidation":
+                    val = float(row.value)
+                    if val > 0:
+                        return val
+        except Exception as e:
+            LOG.warning("获取 IBKR 净值失败，用兜底 %.0f: %s", self.account.fallback_equity, e)
+        return self.account.fallback_equity

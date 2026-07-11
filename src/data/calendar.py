@@ -104,3 +104,35 @@ async def get_next_earnings_dates(symbols: list[str]) -> dict[str, date]:
 
     await asyncio.gather(*[_bounded(s) for s in symbols])
     return result
+
+
+async def get_todays_earnings(
+    symbols: list[str], reference: date | None = None
+) -> list[str]:
+    """返回今日或昨日发财报的标的（供事件驱动 T+1/T+2 窗口用）.
+
+    事件驱动窗口覆盖财报后第 1、2 个交易日，因此把财报日 == 今日
+    或 == 上一交易日的标的都纳入。
+
+    Args:
+        symbols: 待检查的标的（通常是候选池 + 已持仓）
+        reference: 参考日期，默认今日 (ET)
+
+    Returns:
+        命中财报窗口的标的列表
+    """
+    ref = reference or now_et().date()
+    try:
+        prev_days = get_last_n_trading_days(1)
+        prev_day = prev_days[-1] if prev_days else None
+    except Exception:
+        prev_day = None
+
+    earnings_dates = await get_next_earnings_dates(symbols)
+    hits: list[str] = []
+    for sym, ed in earnings_dates.items():
+        if ed == ref or (prev_day is not None and ed == prev_day):
+            hits.append(sym)
+
+    LOG.info("今日财报窗口命中: %d 只 (参考日 %s)", len(hits), ref)
+    return hits

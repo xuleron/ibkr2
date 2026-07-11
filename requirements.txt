@@ -16,5 +16,8 @@ pandas_market_calendars>=4.1.4
 # 兜底数据源 + 财报日历
 yfinance>=0.2.38
 
+# LLM 财报判断 (原生 HTTP，不引入各家 SDK)
+httpx>=0.27
+
 # 异步 SQLite 缓存
 aiosqlite>=0.20.0

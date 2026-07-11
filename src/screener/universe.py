@@ -19,8 +19,12 @@ ROOT = Path(__file__).resolve().parents[2]
 CACHE_FILE = ROOT / "data" / "sp500_symbols.json"
 
 
-def _scrape_wikipedia() -> list[str]:
-    """从 Wikipedia 抓取 S&P 500 成分股列表."""
+def _scrape_wikipedia() -> tuple[list[str], dict[str, str]]:
+    """从 Wikipedia 抓取 S&P 500 成分股列表 + GICS 行业映射.
+
+    Returns:
+        (symbols, sector_map)，sector_map 为 {symbol: GICS Sector}
+    """
     import pandas as pd
 
     try:
@@ -28,40 +32,51 @@ def _scrape_wikipedia() -> list[str]:
         if not tables:
             raise UniverseError("Wikipedia 页面无表格数据")
         df = tables[0]
-        symbols = df["Symbol"].astype(str).tolist()
+        raw_symbols = df["Symbol"].astype(str).tolist()
         # BRK.B → BRK-B, BF.B → BF-B (IBKR 使用连字符)
-        symbols = [s.replace(".", "-") for s in symbols]
-        LOG.info("Wikipedia 抓取成功: %d 只股票", len(symbols))
-        return symbols
+        symbols = [s.replace(".", "-") for s in raw_symbols]
+
+        sector_map: dict[str, str] = {}
+        if "GICS Sector" in df.columns:
+            sectors = df["GICS Sector"].astype(str).tolist()
+            for sym, sec in zip(symbols, sectors):
+                sector_map[sym] = sec
+        else:
+            LOG.warning("Wikipedia 表格缺 GICS Sector 列，行业风控(R6)将降级")
+
+        LOG.info("Wikipedia 抓取成功: %d 只股票 (%d 行业映射)", len(symbols), len(sector_map))
+        return symbols, sector_map
     except Exception as e:
         raise UniverseError(f"Wikipedia 抓取失败: {e}") from e
 
 
-def _load_from_cache() -> list[str] | None:
-    """从本地缓存加载成分股列表."""
+def _load_from_cache() -> tuple[list[str] | None, dict[str, str]]:
+    """从本地缓存加载成分股列表 + 行业映射."""
     if not CACHE_FILE.is_file():
-        return None
+        return None, {}
     try:
         data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
         symbols = data.get("symbols", [])
+        sector_map = data.get("sectors", {})
         cache_date = data.get("date", "")
         LOG.info("从缓存加载 S&P 500: %d 只 (日期: %s)", len(symbols), cache_date)
-        return symbols
+        return symbols, sector_map
     except Exception as e:
         LOG.warning("缓存读取失败: %s", e)
-        return None
+        return None, {}
 
 
-def _save_to_cache(symbols: list[str]) -> None:
-    """保存成分股列表到本地缓存."""
+def _save_to_cache(symbols: list[str], sector_map: dict[str, str]) -> None:
+    """保存成分股列表 + 行业映射到本地缓存."""
     CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
     data = {
         "date": date.today().isoformat(),
         "count": len(symbols),
         "symbols": symbols,
+        "sectors": sector_map,
     }
     CACHE_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    LOG.info("S&P 500 缓存已保存: %d 只", len(symbols))
+    LOG.info("S&P 500 缓存已保存: %d 只 (%d 行业)", len(symbols), len(sector_map))
 
 
 async def fetch_sp500_symbols(force_refresh: bool = False) -> list[str]:
@@ -80,7 +95,7 @@ async def fetch_sp500_symbols(force_refresh: bool = False) -> list[str]:
 
     # 检查缓存是否今日已刷新
     if not force_refresh:
-        cached = _load_from_cache()
+        cached, _ = _load_from_cache()
         if cached and len(cached) >= 400:  # S&P 500 始终有 ~500 只
             cache_date = ""
             try:
@@ -98,18 +113,28 @@ async def fetch_sp500_symbols(force_refresh: bool = False) -> list[str]:
 
     # 从 Wikipedia 抓取
     try:
-        symbols = await asyncio.to_thread(_scrape_wikipedia)
+        symbols, sector_map = await asyncio.to_thread(_scrape_wikipedia)
         if len(symbols) >= 400:
-            await asyncio.to_thread(_save_to_cache, symbols)
+            await asyncio.to_thread(_save_to_cache, symbols, sector_map)
             return symbols
         LOG.warning("Wikipedia 抓取结果异常 (%d 只)，尝试缓存兜底", len(symbols))
     except UniverseError as e:
         LOG.warning("Wikipedia 抓取失败: %s", str(e))
 
     # 兜底：使用本地缓存
-    cached = _load_from_cache()
+    cached, _ = _load_from_cache()
     if cached and len(cached) >= 400:
         LOG.warning("使用本地缓存兜底 (%d 只)", len(cached))
         return cached
 
     raise UniverseError("无法获取 S&P 500 成分股：Wikipedia 和本地缓存均不可用")
+
+
+def load_sector_map() -> dict[str, str]:
+    """从本地缓存读取 {symbol: GICS Sector} 行业映射.
+
+    应在 fetch_sp500_symbols() 之后调用（缓存已写入）。
+    缓存缺失或无行业列时返回空 dict，R6 将降级为跳过。
+    """
+    _, sector_map = _load_from_cache()
+    return sector_map
