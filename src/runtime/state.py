@@ -91,6 +91,11 @@ class RuntimeState:
             "positions": {sym: p.to_dict() for sym, p in self.positions.items()},
             # 排队信号也持久化，崩溃恢复后不丢
             "pending_queue": [s.to_dict() for s in self.pending_queue],
+            # 盘中状态持久化（R2-P1-10）：崩溃后 ED 窗口/宇宙不丢，无需等盘前重跑
+            "universe": self.universe,
+            "earnings_today": self.earnings_today,
+            "pre_market_done_date": self.pre_market_done_date,
+            "earnings_calendar": {k: v.isoformat() for k, v in self.earnings_calendar.items()},
         }
         path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         LOG.info("持仓状态已保存: %s (%d positions)", path, len(self.positions))
@@ -117,6 +122,18 @@ class RuntimeState:
             self.pending_queue = [
                 EntrySignal.from_dict(sd) for sd in data.get("pending_queue", [])
             ]
+            # 盘中状态恢复（R2-P1-10）
+            self.universe = data.get("universe", []) or self.universe
+            self.earnings_today = data.get("earnings_today", [])
+            self.pre_market_done_date = data.get("pre_market_done_date", "")
+            from datetime import date as _date
+            ec = {}
+            for k, v in (data.get("earnings_calendar") or {}).items():
+                try:
+                    ec[k] = _date.fromisoformat(v)
+                except Exception:
+                    pass
+            self.earnings_calendar = ec
             LOG.info("持仓状态已恢复: %s (%d positions, %d 排队)", path, len(self.positions), len(self.pending_queue))
         except Exception as e:
             LOG.warning("持仓状态恢复失败: %s: %s", path, e)

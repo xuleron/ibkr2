@@ -242,7 +242,10 @@ class TestPositionPersistence:
         assert p2.symbol == "MSFT" and p2.meta["gap_pct"] == 0.03
 
     def test_extended_state_roundtrip(self, tmp_path):
-        # 修复 P1-8：pending_queue / no_retry_today / vix_halved / r7_size_mult 也需持久化
+        # 持久化：pending_queue / no_retry_today / vix_halved / r7_size_mult
+        # + universe / earnings_today / pre_market_done_date / earnings_calendar（R2-P1-10）
+        from datetime import date
+
         from src.strategy.base import EntrySignal
 
         path = tmp_path / "positions.json"
@@ -251,6 +254,10 @@ class TestPositionPersistence:
         st.vix_halved = True
         st.r7_size_mult = 0.75
         st.pending_queue = [EntrySignal("AMD", "TF", 100.0, 93.0, score=88.0)]
+        st.universe = ["AAPL", "MSFT"]
+        st.earnings_today = ["AAPL"]
+        st.pre_market_done_date = "2026-07-10"
+        st.earnings_calendar = {"AAPL": date(2026, 7, 9)}
         st.save_positions(path)
 
         st2 = RuntimeState()
@@ -259,6 +266,10 @@ class TestPositionPersistence:
         assert st2.vix_halved is True
         assert st2.r7_size_mult == 0.75
         assert len(st2.pending_queue) == 1 and st2.pending_queue[0].symbol == "AMD"
+        assert st2.universe == ["AAPL", "MSFT"]
+        assert st2.earnings_today == ["AAPL"]
+        assert st2.pre_market_done_date == "2026-07-10"
+        assert st2.earnings_calendar == {"AAPL": date(2026, 7, 9)}
 
     def test_entry_signal_to_from_dict(self):
         from src.strategy.base import EntrySignal

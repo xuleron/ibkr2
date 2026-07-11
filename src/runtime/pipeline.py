@@ -390,6 +390,12 @@ class TradingPipeline:
 
         await self._sync_and_settle()
 
+        # 每 rescan_interval 全市场重扫（与 ACTIVE 一致，午后也发现新趋势票，R2-P2-2）
+        nowm = _time.monotonic()
+        if nowm - self.state.last_rescan_at >= self.settings.loop.rescan_interval_sec:
+            await self._rescan()
+            self.state.last_rescan_at = nowm
+
         live_prices = await self._get_live_prices(self._active_symbols())
 
         # 候选池重校验（与 ACTIVE 一致）
@@ -446,8 +452,8 @@ class TradingPipeline:
         orders = await self.risk.gate(signals, self.state)
         for order in orders:
             await self._open_position(order)
-        # 建仓后即时持久化
-        if orders:
+        # 建仓或排队变动后即时持久化（gate 可能追加 pending_queue，R2-P2-22）
+        if orders or self.state.pending_queue:
             self.state.save_positions(self.positions_path)
 
     async def _open_position(self, order):
@@ -733,6 +739,11 @@ class TradingPipeline:
                 px = ticker.marketPrice()
                 if px and px == px and px > 0:
                     vix = float(px)
+                # 取消订阅，避免累积泄漏（R2-P2-1）
+                try:
+                    ib.cancelMktData(contract)
+                except Exception:
+                    pass
             except Exception as e:
                 LOG.debug("IBKR VIX 获取失败: %s", e)
 
@@ -754,7 +765,7 @@ class TradingPipeline:
             LOG.info("VIX = %.1f", vix)
 
     async def _rescan(self) -> None:
-        """全市场重扫，发现新趋势票."""
+        """全市场重扫，发现新趋势票，并刷新财报窗口."""
         if not self.state.universe:
             return
         LOG.info("全市场重扫...")
@@ -766,3 +777,12 @@ class TradingPipeline:
             self.state.spy_df = spy_df
         except Exception:
             LOG.exception("重扫失败")
+        # 刷新财报窗口：盘中新进候选池的财报标的当日也能被 ED 评估（R2-P1-8）
+        try:
+            watch = set((self.state.candidate_pool.candidates if self.state.candidate_pool else {}).keys())
+            watch |= set(self.state.positions.keys())
+            hits, calendar = await get_todays_earnings(list(watch))
+            self.state.earnings_today = hits
+            self.state.earnings_calendar = calendar
+        except Exception as e:
+            LOG.debug("重扫刷新财报窗口失败: %s", e)
