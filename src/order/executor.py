@@ -11,7 +11,7 @@ import asyncio
 import logging
 
 from src.config.settings import RiskConfig
-from src.risk.manager import SizedOrder
+from src.risk.manager import SizedOrder, _parse_day_trades_remaining
 from src.runtime.clock import now_et
 from src.strategy.base import Position
 
@@ -145,8 +145,7 @@ class OrderExecutor:
             LOG.warning("[dry-run] 未连接 IBKR，跳过平仓: %s x%s (%s)", sym, qty, reason)
             return False, 0.0
 
-        # 同日退出亏损门控：仅今日入场仓且亏损未达阈值时拒绝退出，
-        # 防止日内频繁交易（替代原 DTR 退出门控 X-P1）
+        # 同日退出门控：亏损未达阈值或 DTR=0 时延迟到次日
         if position.entry_date and live_price is not None and live_price > 0:
             today = now_et().strftime("%Y-%m-%d")
             if position.entry_date == today:
@@ -154,6 +153,11 @@ class OrderExecutor:
                 if loss_pct > -self.risk.same_day_exit_loss_pct:
                     LOG.info("同日入场 %s 亏损 %.1f%% < %.0f%% 阈值，延迟到次日退出",
                              sym, loss_pct * 100, self.risk.same_day_exit_loss_pct * 100)
+                    return False, 0.0
+                # 亏损够但 DTR=0 → 仍延迟，防止烧穿最后配额
+                remaining = await self._day_trades_remaining(state)
+                if remaining is not None and remaining <= 0:
+                    LOG.warning("同日入场 %s 亏损够阈值但 DTR=0，延迟到次日退出", sym)
                     return False, 0.0
 
         try:
@@ -351,6 +355,23 @@ class OrderExecutor:
         if price >= 1.0:
             return round(price, 2)
         return round(price, 4)
+
+    async def _day_trades_remaining(self, state) -> int | None:
+        """查询 IBKR 剩余日内交易次数，用于同日退出 DTR 保护."""
+        try:
+            summary = await state.ib.accountSummaryAsync()
+            _acct = self._acct(state)
+            raw = None
+            for row in summary:
+                if row.tag != "DayTradesRemaining":
+                    continue
+                if _acct and getattr(row, "account", "") not in ("", _acct):
+                    continue
+                raw = row.value
+                break
+            return _parse_day_trades_remaining(raw)
+        except Exception:
+            return None
 
     async def _cancel_open_orders(self, ib, symbol: str, state=None) -> None:
         """撤销某标的的全部在途单（成交前状态），用于强平前清场防超卖."""
