@@ -31,6 +31,7 @@ from src.config.loader import _load_yaml, load_settings
 from src.data.cache import DailyBarCache
 from src.data.ibkr_data import IBKRConnectionManager
 from src.llm.client import LLMClient
+from src.notify import Notifier
 from src.order.executor import OrderExecutor
 from src.risk.manager import RiskManager
 from src.runtime.pipeline import TradingPipeline
@@ -75,13 +76,15 @@ async def _run() -> None:
 
     llm = LLMClient(settings.llm)
     stats = EarningsStatsTracker(ROOT / "data" / "earnings_stats.json")
+    notifier = Notifier(settings.notify)
 
     tf_strategy = TrendFollowStrategy(tf_params, cache)
     ed_strategy = EventDrivenStrategy(ed_params, cache, llm, stats)
-    risk = RiskManager(settings.risk, settings.account)
-    executor = OrderExecutor(settings.risk)
+    risk = RiskManager(settings.risk, settings.account, settings.connection.account)
+    executor = OrderExecutor(settings.risk, settings.connection.account)
 
     LOG.info("LLM 可用: %s (provider=%s fallback=%s)", llm.available, settings.llm.provider, settings.llm.fallback_provider)
+    LOG.info("Telegram 通知: %s", notifier.enabled)
 
     # ── 4. 管线 ─────────────────────────────────────────────────────
     pipeline = TradingPipeline(
@@ -96,6 +99,7 @@ async def _run() -> None:
         risk=risk,
         executor=executor,
         root=ROOT,
+        notifier=notifier,
     )
 
     # ── 5. 信号处理 ─────────────────────────────────────────────────

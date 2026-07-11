@@ -52,6 +52,7 @@ class TradingPipeline:
         risk: RiskManager,
         executor: OrderExecutor,
         root: Path,
+        notifier=None,
     ) -> None:
         self.ib = ib
         self.conn_mgr = conn_mgr
@@ -64,6 +65,7 @@ class TradingPipeline:
         self.risk = risk
         self.executor = executor
         self.root = root
+        self.notifier = notifier
 
         self.positions_path = root / "data" / "positions.json"
         self.pool_path = root / "data" / "candidate_pool_snapshot.json"
@@ -71,6 +73,23 @@ class TradingPipeline:
 
     def request_stop(self) -> None:
         self._stop.set()
+
+    def _notify(self, kind: str, text: str) -> None:
+        """按事件类别发送通知（notifier 为空或类别关闭时静默）.
+
+        kind: "trades" | "risk" | "system"
+        """
+        notifier = getattr(self, "notifier", None)
+        if notifier is None:
+            return
+        cfg = self.settings.notify
+        allow = {
+            "trades": cfg.notify_trades,
+            "risk": cfg.notify_risk,
+            "system": cfg.notify_system,
+        }.get(kind, True)
+        if allow:
+            notifier.notify(text)
 
     # ── 主循环 ─────────────────────────────────────────────────────
 
@@ -83,6 +102,7 @@ class TradingPipeline:
             self.state.candidate_pool = loaded
 
         LOG.info("管线启动，进入主循环")
+        self._notify("system", f"🚀 系统启动 | 模式={self.settings.connection.mode} | 持仓恢复={len(self.state.positions)}")
         while not self._stop.is_set():
             phase = market_phase()
             self.state.market_phase = phase
@@ -139,6 +159,7 @@ class TradingPipeline:
             await self.conn_mgr.connect()
             self.state.connected = True
             LOG.info("✓ IBKR 重连成功")
+            self._notify("system", "🔌 IBKR 重连成功")
         except Exception as e:
             self.state.connected = False
             LOG.warning("IBKR 连接不可用，降级运行: %s", e)
@@ -321,6 +342,10 @@ class TradingPipeline:
             pos = await self.executor.submit_entry(order, self.state)
             if pos is not None:
                 self.state.positions[pos.symbol] = pos
+                self._notify(
+                    "trades",
+                    f"🟢 建仓 {pos.symbol} [{pos.strategy}] x{pos.shares} @{pos.entry_price:.2f} 止损{pos.stop_price:.2f}",
+                )
                 # ED 建仓时记录统计
                 if pos.strategy == "ED":
                     self.ed.stats.record_entry(
@@ -359,7 +384,9 @@ class TradingPipeline:
                 pos.shares -= d.exit_shares
                 pos.scaled_out = True
                 LOG.info("%s 部分减仓 %d 股，剩余 %d", pos.symbol, d.exit_shares, pos.shares)
+                self._notify("trades", f"🟡 减仓 {pos.symbol} [{pos.strategy}] -{d.exit_shares}股 剩余{pos.shares} ({d.reason})")
             else:  # FULL
+                pos.exit_reason = d.reason
                 self._settle_closed(pos, live_prices.get(pos.symbol, pos.entry_price))
                 self.state.positions.pop(pos.symbol, None)
 
@@ -377,6 +404,11 @@ class TradingPipeline:
         else:
             self.state.streak = self.state.streak - 1 if self.state.streak <= 0 else -1
         LOG.info("平仓结算 %s pnl=%.2f streak=%d", pos.symbol, pnl, self.state.streak)
+        emoji = "✅" if win else "🔴"
+        self._notify(
+            "trades",
+            f"{emoji} 平仓 {pos.symbol} [{pos.strategy}] x{pos.shares} @{exit_price:.2f} 盈亏{pnl:+.2f} ({pos.exit_reason or '退出'})",
+        )
 
         if pos.strategy == "ED":
             self.ed.stats.record_exit(pos.symbol, pos.meta.get("earnings_date", self.state.trading_day), exit_price)
@@ -398,6 +430,7 @@ class TradingPipeline:
     async def _halve_positions(self) -> None:
         """R4: VIX 过高，现有持仓各减半."""
         LOG.warning("R4: VIX=%.1f 过高，强制减半现有持仓", self.state.vix)
+        self._notify("risk", f"⚠️ R4 熔断 VIX={self.state.vix:.1f} 过高，强制减半现有持仓")
         for sym, pos in list(self.state.positions.items()):
             half = pos.shares // 2
             if half >= 1:

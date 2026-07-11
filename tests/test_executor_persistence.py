@@ -75,6 +75,34 @@ class TestDryRun:
         assert "AAPL" in st.positions
 
 
+class TestMultiAccount:
+    async def test_sync_positions_filters_by_account(self):
+        # 一个用户多账号：只同步目标账号的持仓
+        ex = OrderExecutor(RiskConfig(), account_id="U222")
+
+        class _P:
+            def __init__(self, sym, qty, account):
+                self.contract = type("C", (), {"symbol": sym})()
+                self.position = qty
+                self.account = account
+
+        class _IB:
+            async def reqPositionsAsync(self):
+                return [_P("AAPL", 10, "U111"), _P("MSFT", 5, "U222")]
+
+        st = RuntimeState(ib=_IB(), connected=True)
+        st.positions = {
+            "AAPL": Position("AAPL", "TF", 10, 100.0, 93.0, "2026-07-08"),
+            "MSFT": Position("MSFT", "TF", 5, 200.0, 186.0, "2026-07-08"),
+        }
+        await ex.sync_positions(st)
+        # U111 的 AAPL 不属于本账号 → 本地 AAPL 被移除；MSFT(U222) 保留
+        assert "AAPL" not in st.positions and "MSFT" in st.positions
+
+    def test_account_id_defaults_empty(self):
+        assert OrderExecutor(RiskConfig()).account_id == ""
+
+
 # ── 持仓 / 状态持久化 ───────────────────────────────────────────────────
 
 

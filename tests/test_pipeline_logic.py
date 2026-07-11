@@ -31,6 +31,7 @@ class _MiniPipeline:
 
         obj = TradingPipeline.__new__(TradingPipeline)
         obj.state = RuntimeState()
+        obj.notifier = None
         return obj
 
 

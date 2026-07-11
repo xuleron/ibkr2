@@ -110,6 +110,18 @@ class LoopConfig(BaseModel):
     reconnect_interval_sec: int = Field(ge=10, le=600, default=120)
 
 
+class NotifyConfig(BaseModel):
+    """通知配置 (Telegram；token/chat_id 走环境变量)."""
+
+    enabled: bool = True
+    prefix: str = "ibkr2"  # 消息前缀，便于多实例区分
+    timeout_sec: float = Field(gt=0, le=60, default=10.0)
+    # 事件级开关
+    notify_trades: bool = True     # 建仓/平仓
+    notify_risk: bool = True       # 熔断/减半/拒单
+    notify_system: bool = True     # 启动/断连/退出
+
+
 class Settings(BaseModel):
     """顶层配置模型."""
 
@@ -121,3 +133,4 @@ class Settings(BaseModel):
     risk: RiskConfig = Field(default_factory=RiskConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     loop: LoopConfig = Field(default_factory=LoopConfig)
+    notify: NotifyConfig = Field(default_factory=NotifyConfig)

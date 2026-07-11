@@ -25,8 +25,10 @@ _MAX_ATTEMPTS = 3
 class OrderExecutor:
     """IBKR 订单执行器."""
 
-    def __init__(self, risk: RiskConfig) -> None:
+    def __init__(self, risk: RiskConfig, account_id: str = "") -> None:
         self.risk = risk
+        # IBKR 账号（一个用户可管多账号；下单/持仓同步需指定）
+        self.account_id = account_id
 
     # ── 建仓 ───────────────────────────────────────────────────────
 
@@ -59,6 +61,8 @@ class OrderExecutor:
                 raw_limit = sig.entry_price * (1.0 + self.risk.slippage_pct)
                 limit_price = self._round_to_tick(raw_limit)
                 lmt = LimitOrder("BUY", order.shares, limit_price)
+                if self.account_id:
+                    lmt.account = self.account_id
                 trade = ib.placeOrder(contract, lmt)
                 LOG.info("下单 %s BUY x%d @%.2f (第 %d/%d 次)", sym, order.shares, limit_price, attempt, _MAX_ATTEMPTS)
 
@@ -123,6 +127,8 @@ class OrderExecutor:
             await self._cancel_open_orders(ib, sym)
 
             order = MarketOrder("SELL", qty)
+            if self.account_id:
+                order.account = self.account_id
             trade = ib.placeOrder(contract, order)
             LOG.info("平仓 %s SELL x%d (%s)", sym, qty, reason)
             await self._await_fill(trade, wait_sec=_FILL_WAIT_SEC)
@@ -144,7 +150,13 @@ class OrderExecutor:
         try:
             ib = state.ib
             ib_positions = await ib.reqPositionsAsync()
-            ib_map = {p.contract.symbol.upper(): int(p.position) for p in ib_positions if int(p.position) != 0}
+            # 多账号时只保留目标账号的持仓
+            ib_map = {
+                p.contract.symbol.upper(): int(p.position)
+                for p in ib_positions
+                if int(p.position) != 0
+                and (not self.account_id or getattr(p, "account", "") == self.account_id)
+            }
 
             for sym, pos in list(state.positions.items()):
                 ib_qty = ib_map.get(sym, 0)

@@ -326,3 +326,51 @@ class TestGateMisc:
         st = _state()
         await _gate(rm, [_sig()], st)
         assert st.day_start_equity == 5000.0 and st.current_equity == 5000.0
+
+
+# ── 多账号净值过滤 ──────────────────────────────────────────────────────
+
+
+class _Row:
+    def __init__(self, tag, value, account):
+        self.tag = tag
+        self.value = value
+        self.account = account
+
+
+class _FakeIB:
+    def __init__(self, rows):
+        self._rows = rows
+
+    async def accountSummaryAsync(self):
+        return self._rows
+
+
+class TestMultiAccountEquity:
+    async def test_filters_target_account(self):
+        # 一个用户两个账号，净值不同；应取 account_id 对应的那个
+        rm = RiskManager(
+            RiskConfig(), AccountConfig(use_ibkr_equity=True), account_id="U222"
+        )
+        rows = [
+            _Row("NetLiquidation", "1000000", "U111"),
+            _Row("NetLiquidation", "5000", "U222"),
+        ]
+        st = _state(connected=True, ib=_FakeIB(rows))
+        equity = await rm._get_equity(st)
+        assert equity == 5000.0
+
+    async def test_no_account_id_takes_any(self):
+        # 单账号场景（account_id 空）→ 取任一非零净值
+        rm = RiskManager(RiskConfig(), AccountConfig(use_ibkr_equity=True), account_id="")
+        rows = [_Row("NetLiquidation", "7500", "U111")]
+        st = _state(connected=True, ib=_FakeIB(rows))
+        assert await rm._get_equity(st) == 7500.0
+
+    async def test_fallback_when_disconnected(self):
+        rm = RiskManager(
+            RiskConfig(), AccountConfig(use_ibkr_equity=True, fallback_equity=5000.0), account_id="U222"
+        )
+        st = _state(connected=False, ib=None)
+        assert await rm._get_equity(st) == 5000.0
+

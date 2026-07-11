@@ -1,0 +1,11 @@
+#
+# Custom VM options for IB Gateway (overrides base image defaults)
+# Mounted into container via docker-compose volume
+#
+# Lines below '### keep on update' are preserved across IB Gateway upgrades
+###
+
+### keep on update
+
+# Increased heap from default 768m
+-Xmx1536m

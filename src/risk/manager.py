@@ -32,9 +32,11 @@ class SizedOrder:
 class RiskManager:
     """R1-R8 风控门控."""
 
-    def __init__(self, risk: RiskConfig, account: AccountConfig) -> None:
+    def __init__(self, risk: RiskConfig, account: AccountConfig, account_id: str = "") -> None:
         self.risk = risk
         self.account = account
+        # IBKR 账号（一个用户可管多账号；用于净值查询过滤）
+        self.account_id = account_id
 
     # ── 主入口 ─────────────────────────────────────────────────────
 
@@ -297,17 +299,25 @@ class RiskManager:
     # ── 总资金 ─────────────────────────────────────────────────────
 
     async def _get_equity(self, state) -> float:
-        """获取总资金：优先 IBKR NetLiquidation，失败用 fallback."""
+        """获取总资金：优先 IBKR NetLiquidation，失败用 fallback.
+
+        一个用户可管理多个账号，因此用 account_id 过滤对应账号的净值；
+        未配置 account_id 时取任一非零 NetLiquidation（单账号场景）。
+        """
         if not self.account.use_ibkr_equity or state.ib is None or not state.connected:
             return self.account.fallback_equity
         try:
             ib = state.ib
             summary = await ib.accountSummaryAsync()
             for row in summary:
-                if row.tag == "NetLiquidation":
-                    val = float(row.value)
-                    if val > 0:
-                        return val
+                if row.tag != "NetLiquidation":
+                    continue
+                # 多账号时只认目标账号
+                if self.account_id and getattr(row, "account", "") not in ("", self.account_id):
+                    continue
+                val = float(row.value)
+                if val > 0:
+                    return val
         except Exception as e:
             LOG.warning("获取 IBKR 净值失败，用兜底 %.0f: %s", self.account.fallback_equity, e)
         return self.account.fallback_equity

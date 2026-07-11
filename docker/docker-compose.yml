@@ -1,31 +1,63 @@
-services:
-  ibgateway:
-    image: ghcr.io/unusualalpha/ib-gateway-docker:latest
-    container_name: ibkr2-gateway
-    ports:
-      - "4002:4002"                 # paper
-    environment:
-      - TZ=America/New_York
-      - TRADING_MODE=paper
-    volumes:
-      - ./scripts:/home/ibuser/scripts
-    restart: unless-stopped
+# ============================================================
+# ibkr2 — 合并式单容器部署（内置 IB Gateway + IBC + TOTP 自动登录）
+# ============================================================
+# 使用方式（推荐用 docker/run.sh 管理）：
+#   构建:   ./docker/run.sh build     # 国内: ./docker/run.sh china
+#   启动:   ./docker/run.sh start
+#   日志:   ./docker/run.sh logs
+#   停止:   ./docker/run.sh stop
+#   Gateway 日志: tail -f logs/ibgateway-console.log
+#
+# 登录凭据在 .env 配置：IBKR_USER / IBKR_PASS / TWS_TOTP_SECRET
+# ============================================================
 
+services:
   trader:
+    image: ibkr2-trader:local
+    platform: linux/amd64
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    container_name: ibkr2-trader
-    depends_on:
-      - ibgateway
+      args:
+        IB_GATEWAY_IMAGE_TAG: ${IB_GATEWAY_IMAGE_TAG:-latest}
+        APT_MIRROR: ${APT_MIRROR:-}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+    container_name: ibkr2
+    hostname: ibkr2-trader
+    restart: unless-stopped
+
     env_file:
       - ../.env
     environment:
-      - IBKR_HOST=ibgateway
-      - IBKR_PORT=4002
-      - TZ=America/New_York
+      # 应用连接同容器内 Gateway（loopback）
+      IBKR_HOST: "127.0.0.1"
+      IBKR_PORT: ${IBKR_PORT:-4002}     # paper=4002 / live=4001
+      DISPLAY: ":1"
+      TZ: America/New_York
+      # IB Gateway 冗长日志写文件，避免 docker logs 刷屏
+      IB_GATEWAY_LOG_TO_FILE: ${IB_GATEWAY_LOG_TO_FILE:-1}
+
     volumes:
+      # 自定义 IB Gateway JVM options（增大堆内存等）
+      - ./ibgateway.vmoptions:/home/ibgateway/ibgateway.vmoptions:ro
+      # start.sh 通过 volume 挂载 — 改后 restart 即可，无需 rebuild
+      - ./start.sh:/start.sh:ro
+      - ./install-javafx.sh:/app/docker/install-javafx.sh:ro
+      - ./patch-ibcstart-javafx.py:/app/docker/patch-ibcstart-javafx.py:ro
+      # 源码 / 配置只读挂载（改码免重建）
+      - ../src:/app/src:ro
       - ../config:/app/config:ro
+      - ../.env:/app/.env:ro
+      # 持久化：SQLite 缓存、持仓/候选池快照、日志（含 Gateway 控制台日志）
       - ../data:/app/data
       - ../logs:/app/logs
-    restart: unless-stopped
+
+    healthcheck:
+      # 无 web 健康端点，改用 TCP 探测 Gateway API 端口
+      test:
+        - "CMD-SHELL"
+        - "python3 -c \"import socket; socket.create_connection(('127.0.0.1', 4002), 5)\""
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s    # 等待 IB Gateway + TOTP 登录完成

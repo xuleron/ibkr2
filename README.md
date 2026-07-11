@@ -13,40 +13,48 @@
 
 ## 快速开始
 
-### 环境准备
+### 方式一：Docker 部署（推荐）
+
+合并式单容器：IB Gateway + IBC + TOTP 自动登录 + 交易应用打包在一个镜像里，
+无需手动开 Gateway，容器起来即自动登录并交易。
 
 ```bash
-# 创建虚拟环境
-python3.11 -m venv venv
-source venv/bin/activate
-
-# 安装依赖
-pip install -r requirements.txt
-
-# 配置环境变量
+# 1. 配置
 cp .env.example .env
-# 编辑 .env 填入你的 IBKR 连接信息
-# 如需启用 LLM 财报判断，填入对应 provider 的 API key
-# (OPENAI_API_KEY / CLAUDE_API_KEY / GEMINI_API_KEY / DEEPSEEK_API_KEY)
-# 主/备 provider 在 config/settings.yaml 的 llm 段选择；未配置 key 时事件驱动自动回退纯价格信号
+# 编辑 .env，至少填写：
+#   IBKR_USER / IBKR_PASS      IBKR 登录用户名密码
+#   IBKR_ACCOUNT               交易账号 ID（一个用户多账号时必填，如 U1234567）
+#   TWS_TOTP_SECRET            TOTP 密钥（见下方「TOTP 自动登录」）
+#   TELEGRAM_BOT_TOKEN/CHAT_ID 可选，交易/风控通知
+#   OPENAI_API_KEY 等          可选，LLM 财报判断
+
+# 2. 构建镜像（国内用 china 走 aliyun 镜像源加速）
+./docker/run.sh build      # 或：./docker/run.sh china
+
+# 3. 启动 & 看日志
+./docker/run.sh start
+./docker/run.sh logs       # 交易应用日志
+tail -f logs/ibgateway-console.log   # Gateway 登录日志
+
+# 其他：stop / restart / reset（无缓存重建）
+./docker/run.sh help
 ```
 
-### 启动 IB Gateway
+**TOTP 自动登录**：在 IBKR 官网启用「IB Key / Mobile Authenticator」时，会给出一个
+Base32 种子密钥，填入 `TWS_TOTP_SECRET` 即可免人工二次验证。凭据 + TOTP 齐全时
+容器全自动登录 Gateway。
 
-在 TWS 或 IB Gateway 中启动 Paper 账号，确保 API 端口 4002 可用。
-
-### 运行
+### 方式二：本地运行（需自备 Gateway）
 
 ```bash
+python3.11 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env        # 填入连接信息
+# 自行启动 TWS / IB Gateway，确保 API 端口 4002(paper) 可用
 python src/main.py
 ```
 
-### Docker 部署
-
-```bash
-cd docker
-docker compose up -d
-```
+未配置 LLM key 时，事件驱动自动回退纯价格信号；未配置 Telegram 时静默跳过通知。
 
 ## 项目结构
 
@@ -61,8 +69,9 @@ ibkr2/
 │   ├── risk/                   # 风控 (R1-R8)
 │   ├── llm/                    # LLM 财报判断 (4 家 provider)
 │   ├── order/                  # 下单执行
+│   ├── notify/                 # Telegram 通知
 │   ├── runtime/                # 运行时 (时钟 + 状态 + 时序管线)
-│   └── common/                 # 通用 (日志 + 异常)
+│   └── common/                 # 通用 (日志 + 异常 + asyncio 工具)
 ├── config/                     # YAML 配置文件
 ├── docker/                     # Docker 部署
 ├── data/                       # SQLite 缓存 + 持仓/候选池/统计快照

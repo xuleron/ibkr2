@@ -58,3 +58,12 @@ loop:
   base_window_interval_sec: 300  # BASE_WINDOW 循环间隔
   rescan_interval_sec: 1800      # 全市场重扫间隔
   reconnect_interval_sec: 120    # 断连重试间隔
+
+notify:
+  enabled: true                  # Telegram 通知总开关（token/chat_id 走环境变量）
+  prefix: "ibkr2"                # 消息前缀，多实例区分
+  timeout_sec: 10.0
+  notify_trades: true            # 建仓/平仓通知
+  notify_risk: true              # 熔断/减半通知
+  notify_system: true            # 启动/断连/退出通知
+
