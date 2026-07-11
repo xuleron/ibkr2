@@ -332,3 +332,62 @@ ACTIVE 盘中可能仍用过时价格做 R1 定仓与止损计算。
 | **本文** `docs/2026-07-11-ibkr2-review-round2.md` | 修复后复核 + 新发现；**以本文为当前问题清单权威来源** |
 
 建议后续修复按本文第六节清单推进，并在关闭每条时回填状态（已修复 / 有意接受 / 延期）。
+
+---
+
+## 九、修复回填（2026-07-11，分 6 批 + 账户隔离）
+
+全部 34 项已处理，另修复一个新发现的 P0（账户隔离）。测试 136 → **237 passed**。
+
+### P0
+| 编号 | 状态 | 说明 |
+|------|------|------|
+| R2-P0-1 幽灵平仓 | ✅ 已修 | `_process_exits` 改 `if not ok: continue`（批1前置） |
+| R2-P0-2 财报日历 | ✅ 已修 | `get_earnings_calendar` 用 `get_earnings_dates()` 取最近已过财报日，支持 T+0/1/2（批2） |
+| R2-P0-3 ED 时间窗 | ✅ 已修 | `evaluate` 增 entry_window 门控（批3） |
+| R2-P0-4 Paper R2 基数 | ✅ 已修 | paper 自动关 use_ibkr_equity，风控用 fallback_equity（批4） |
+| **新 P0 账户隔离** | ✅ 已修 | paper 会话不再平 live 遗留仓：Position.account + submit_exit 守卫 + 启动丢弃外账户仓 |
+
+### P1
+| 编号 | 状态 |
+|------|------|
+| P1-1 真实 earnings_date 注入 | ✅ 已修（批2） |
+| P1-2 成交价结算 | ✅ 已修（批1，submit_exit 返回成交价） |
+| P1-3 平仓超时撤单 | ✅ 已修（批1，超时 cancelOrder） |
+| P1-4 vix_halved 成交后置位 | ✅ 已修（批1） |
+| P1-5 sync 删仓结算 | ✅ 已修（批1，_sync_and_settle） |
+| P1-6 /flatten /close 结算 | ✅ 已修（批1，settle_cb） |
+| P1-7 TF 实时价入场 | ✅ 已修（批6） |
+| P1-8 _rescan 刷新 earnings | ✅ 已修（批5） |
+| P1-9 缺口验证 | ✅ 已修（批3，时间窗+当前价判断） |
+| P1-10 状态持久化扩展 | ✅ 已修（批5） |
+| P1-11 sma50_slope_days 接入 | ✅ 已修（批6） |
+| P1-12 paper use_ibkr_equity 联动 | ✅ 已修（批4） |
+
+### P2
+| 编号 | 状态 | 备注 |
+|------|------|------|
+| P2-1 VIX cancelMktData | ✅ 已修（批5） | |
+| P2-2 BASE 30min 重扫 | ✅ 已修（批5） | |
+| P2-3 reconnect_interval_sec | ✅ 已用 | CLOSED 阶段循环间隔 |
+| P2-4 position_pct 预算 | ✅ 已修（批4） | R1 按 TF80/ED20 分配资金上限 |
+| P2-5 cache_daily 死参数 | ✅ 已删（批4） | |
+| P2-6 LLM_MODEL 接线 | ✅ 已修（批4） | env 覆盖 llm.model |
+| P2-7 LLM provider 记录 | ✅ 已修（批6） | 返回实际使用 provider |
+| P2-8 headline/summary | ✅ 已修（批3） | 填充跳空摘要（无新闻源，尽力而为） |
+| P2-9 盘前 LLM 预跑 | ⏸️ 有意接受 | 优化项非正确性；LLM 仍在入场时调用。成本高收益低，暂不做 |
+| P2-10 accuracy 闭环 | ✅ 已修（批6） | provider 样本≥10且准确率<50% 降级 NEUTRAL |
+| P2-11 突破首日例外 | ✅ 已修（批6） | 条件A 不移观察列表 |
+| P2-12 watchlist 回迁 | ✅ 已修（批6） | 涨幅回落回迁候选池 |
+| P2-13 死叉用下穿事件 | ✅ 已修（批6） | |
+| P2-14 yfinance auto_adjust | ✅ 已修（批3，改 False） | |
+| P2-15 财报日期类型 | ✅ 已修（批2，_to_date 兼容） | |
+| P2-16 R3 去重 | ✅ 已修（批6，按 symbol） | |
+| P2-17 POST_MARKET 缓存清理 | ⏸️ 有意接受 | SQLite 缓存按日期天然覆盖，无堆积问题；无需额外清理 |
+| P2-18 BASE SMA20 限价 | ⏸️ 有意接受 | 当前 BASE 用市价入场；SMA20 限价挂单收益有限、实现复杂，暂不做 |
+| P2-19 数据不足仍止损 | ✅ 已修（批6） | |
+| P2-20 earnings_calendar 写入 | ✅ 已修（批2） | |
+| P2-21 drain_queue ED 记 stats | ✅ 已修（批1，_open_position 统一） | |
+| P2-22 pending_queue 即时 persist | ✅ 已修（批5） | |
+
+**结论**：34 项中 31 项已修复，3 项（P2-9 盘前 LLM 预跑、P2-17 POST_MARKET 清理、P2-18 BASE SMA20 限价）经评估为低收益/高成本或本就无需，标记「有意接受」暂不实现。
