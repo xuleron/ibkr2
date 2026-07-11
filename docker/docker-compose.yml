@@ -22,12 +22,12 @@ services:
         IB_GATEWAY_IMAGE_TAG: ${IB_GATEWAY_IMAGE_TAG:-latest}
         APT_MIRROR: ${APT_MIRROR:-}
         PIP_INDEX_URL: ${PIP_INDEX_URL:-}
-    container_name: ibkr2
-    hostname: ibkr2-trader
+    container_name: ibkr2-${BOT:-default}
+    hostname: ibkr2-trader-${BOT:-default}
     restart: unless-stopped
 
     env_file:
-      - ../.env
+      - ../.env${BOT:+.}${BOT}
     environment:
       # 均支持 .env 覆盖（${VAR:-默认}）；不写则用默认值。
       # IBKR_HOST/DISPLAY 是合并容器内固定 loopback，一般无需改。
@@ -50,7 +50,7 @@ services:
       - ../config:/app/config:ro
       - ../.env:/app/.env:ro
       # 持久化：SQLite 缓存、持仓/候选池快照、日志（含 Gateway 控制台日志）
-      - ../data:/app/data
+      - ../data/${BOT:-default}:/app/data
       - ../logs:/app/logs
 
     healthcheck:

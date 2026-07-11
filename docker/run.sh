@@ -18,14 +18,22 @@ ENV_FILE="$PROJECT_ROOT/.env"
 IMAGE_NAME="ibkr2-trader:local"
 SERVICE_NAME="trader"
 
+# BOT 变量支持多实例（P1-2）：BOT=bot1 ./docker/run.sh start
+# 默认 data/default/ 目录 + 容器名 ibkr2-default
+BOT="${BOT:-}"
+if [ -n "$BOT" ]; then
+    BOT_ENV_FILE="$PROJECT_ROOT/.env.${BOT}"
+fi
+export BOT
+
 # 统一 compose 调用：显式 --env-file 让 ${VAR} 插值与 env_file 指向同一个 .env
-# （否则 compose 以 docker-compose.yml 所在目录找 .env，导致 environment 段插值读不到项目根 .env）
+# BOT 变量通过 export 传递给 docker compose（不在 .env 中）
 dc() {
-    if [ -f "$ENV_FILE" ]; then
-        docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
-    else
-        docker compose -f "$COMPOSE_FILE" "$@"
+    local _env="--env-file $ENV_FILE"
+    if [ -n "$BOT" ] && [ -f "$BOT_ENV_FILE" ]; then
+        _env="--env-file $BOT_ENV_FILE"
     fi
+    docker compose $_env -f "$COMPOSE_FILE" "$@"
 }
 
 RED='\033[0;31m'

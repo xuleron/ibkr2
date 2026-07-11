@@ -60,6 +60,10 @@ def _to_date(val) -> date | None:
     """把 yfinance 返回的各种日期类型统一转为 date（兼容 Timestamp/datetime/str）."""
     if val is None:
         return None
+    # P2-2: pd.NaT / np.datetime64 NaT 显式拦截，不走异常路径
+    _tname = type(val).__name__
+    if _tname in ("NaTType", ) or (_tname == "datetime64" and val != val):
+        return None
     # pandas.Timestamp / datetime 都有 .date()
     if hasattr(val, "date") and not isinstance(val, str):
         try:
