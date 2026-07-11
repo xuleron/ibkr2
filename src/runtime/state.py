@@ -85,6 +85,7 @@ class RuntimeState:
         data = {
             "trading_day": self.trading_day,
             "day_start_equity": self.day_start_equity,
+            "day_realized_pnl": self.day_realized_pnl,
             "streak": self.streak,
             "r7_size_mult": self.r7_size_mult,
             "risk_halted": self.risk_halted,
@@ -112,6 +113,7 @@ class RuntimeState:
             data = json.loads(path.read_text(encoding="utf-8"))
             self.trading_day = data.get("trading_day", "")
             self.day_start_equity = float(data.get("day_start_equity", 0.0))
+            self.day_realized_pnl = float(data.get("day_realized_pnl", 0.0))
             self.streak = int(data.get("streak", 0))
             self.r7_size_mult = float(data.get("r7_size_mult", 1.0))
             self.risk_halted = bool(data.get("risk_halted", False))
