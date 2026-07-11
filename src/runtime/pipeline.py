@@ -574,9 +574,12 @@ class TradingPipeline:
                     pos.stop_price = d.new_stop
                 continue
 
-            ok, fill_price = await self.executor.submit_exit(pos, d.reason, self.state, exit_shares=d.exit_shares)
+            ok, fill_price = await self.executor.submit_exit(
+                pos, d.reason, self.state, exit_shares=d.exit_shares,
+                live_price=live_prices.get(pos.symbol),
+            )
             if not ok:
-                # 未确认成交（断连/dry-run/超时）→ 不改本地持仓，下轮重试
+                # 未确认成交（断连/dry-run/超时/同日出场亏损不足）→ 不改本地持仓，下轮重试
                 # （原 `and self.state.connected` 会在断连时误清本地仓 = 幽灵平仓 R2-P0-1）
                 continue
 

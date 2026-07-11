@@ -44,7 +44,8 @@ risk:
   friday_cutoff: "14:00"         # R8 周五禁开新仓时间
   market_close_cutoff: "15:30"   # 收盘前禁开新仓时间
   slippage_pct: 0.002            # 成交滑点模拟 0.2%
-  pdt_enabled: true              # PDT 限制开关；法规已取消，IBKR 放开后设 false 即可跳过
+  same_day_exit_loss_pct: 0.04   # 同日入场平仓所需最小亏损 (低于此值延迟至次日, 防日内交易)
+  pdt_enabled: true              # 保留 (实际已被 loss-gate 替代, 入口不再查 DTR)
   pdt_min_equity: 25000.0        # PDT 仅对净值低于此额度的账户生效
   adopt_untracked_positions: true # 接管账户里系统未管理的常规持仓（ETF 排除名单不接管）
   adopt_stop_loss_pct: 0.07      # 接管止损：当前价 -7%

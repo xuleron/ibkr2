@@ -62,6 +62,8 @@ class RiskConfig(BaseModel):
     max_position_capital: float = Field(gt=0, default=5000.0)
     # R2: 当日最大亏损比例，超过则熔断
     max_daily_loss_pct: float = Field(gt=0, le=0.5, default=0.04)
+    # 当日入场仓平仓所需最小亏损比例（防日内频繁交易）
+    same_day_exit_loss_pct: float = Field(gt=0, le=0.5, default=0.04)
     # R3: 最大同时持仓数
     max_positions: int = Field(ge=1, le=50, default=5)
     # R4: VIX 拒绝/减半阈值

@@ -62,7 +62,7 @@ def _mini(*, positions=None, sync_vanished=None, cache=None):
             self.exit_calls = []
             self._vanished = sync_vanished or []
 
-        async def submit_exit(self, pos, reason, state, exit_shares=None):
+        async def submit_exit(self, pos, reason, state, exit_shares=None, **kwargs):
             self.exit_calls.append(pos.symbol)
             return (True, 105.0)  # 成交价 105
 

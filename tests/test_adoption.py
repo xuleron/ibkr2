@@ -36,7 +36,7 @@ class _FakeExecutor:
     async def fetch_ib_positions(self, state):
         return list(self._ib_positions)
 
-    async def submit_exit(self, pos, reason, state, exit_shares=None):
+    async def submit_exit(self, pos, reason, state, exit_shares=None, **kwargs):
         self.exit_calls.append(pos.symbol)
         return (self.exit_ok, 100.0 if self.exit_ok else 0.0)
 

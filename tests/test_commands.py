@@ -33,7 +33,7 @@ class _FakeExecutor:
         self.ok = ok
         self.calls = []
 
-    async def submit_exit(self, pos, reason, state, exit_shares=None):
+    async def submit_exit(self, pos, reason, state, exit_shares=None, **kwargs):
         self.calls.append((pos.symbol, reason))
         return (self.ok, 100.0 if self.ok else 0.0)
 
