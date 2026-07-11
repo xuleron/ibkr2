@@ -74,28 +74,37 @@ async def build_status_summary(state, risk, *, executor=None, connected: bool | 
     lines.append(f"  当日起始: {_money(state.day_start_equity) if state.day_start_equity else '—'}")
     lines.append(f"  今日盈亏: {_money(day_pnl)}")
 
-    # ── 账户实际持仓（来自 IBKR，含手动/历史仓）──
+    # ── 持仓（按 IBKR 真实持仓拆分：常规仓由系统管理 / ETF 排除不交易）──
+    positions = getattr(state, "positions", {}) or {}
+    excluded = getattr(state, "excluded_symbols", frozenset())
+    ib_pos = []
     if executor is not None:
         try:
             ib_pos = await executor.fetch_ib_positions(state)
         except Exception:
             ib_pos = []
-        lines.append("")
-        lines.append(f"🏦 账户实际持仓（{len(ib_pos)} 个）：")
-        for r in sorted(ib_pos, key=lambda x: x["symbol"])[:20]:
-            lines.append(f"  • {r['symbol']} {r['qty']}股 @成本{r['avg_cost']:.2f}")
-        if not ib_pos:
-            lines.append("  （无 / 未连接）")
 
-    # ── 系统管理持仓（本策略建仓，带止损/策略元数据）──
-    positions = getattr(state, "positions", {}) or {}
+    regular = [r for r in ib_pos if r["symbol"] not in excluded]
+    etf = [r for r in ib_pos if r["symbol"] in excluded]
+
     lines.append("")
-    lines.append(f"💼 系统管理持仓（{len(positions)} 个）：")
-    for sym in sorted(positions)[:20]:
-        p = positions[sym]
-        lines.append(f"  • {sym} [{p.strategy}] {p.shares}股 @{p.entry_price:.2f} 止损{p.stop_price:.2f}")
-    if len(positions) > 20:
-        lines.append(f"  … 另有 {len(positions) - 20} 条未列出")
+    lines.append(f"💼 账户持仓（{len(regular)} 个，系统管理）：")
+    for r in sorted(regular, key=lambda x: x["symbol"])[:20]:
+        sym = r["symbol"]
+        managed = positions.get(sym)
+        if managed is not None:
+            lines.append(f"  • {sym} {r['qty']}股 @成本{r['avg_cost']:.2f} 止损{managed.stop_price:.2f}")
+        else:
+            lines.append(f"  • {sym} {r['qty']}股 @成本{r['avg_cost']:.2f}")
+    if not regular:
+        lines.append("  （无 / 未连接）")
+
+    lines.append("")
+    lines.append(f"📥 ETF 持仓（{len(etf)} 个，不交易）：")
+    for r in sorted(etf, key=lambda x: x["symbol"])[:20]:
+        lines.append(f"  • {r['symbol']} {r['qty']}股 @成本{r['avg_cost']:.2f}")
+    if not etf:
+        lines.append("  （无）")
 
     # ── 风控/PDT ──
     lines.append("")

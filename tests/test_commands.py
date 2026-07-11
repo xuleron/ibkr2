@@ -43,25 +43,38 @@ class _FakeExecutor:
 
 class TestSummary:
     async def test_contains_key_fields(self):
+        # 账户持仓来自 IBKR（executor），常规仓归"账户持仓"，附系统止损
+        class _Ex:
+            async def fetch_ib_positions(self, state):
+                return [{"symbol": "AAPL", "qty": 14, "avg_cost": 100.0}]
+
         st = _state(positions={"AAPL": Position("AAPL", "TF", 14, 100.0, 93.0, "2026-07-08")})
-        text = await build_status_summary(st, _risk())
-        assert "账户" in text and "系统管理持仓（1 个）" in text and "AAPL" in text
+        text = await build_status_summary(st, _risk(), executor=_Ex())
+        assert "账户" in text and "账户持仓（1 个，系统管理）" in text and "AAPL" in text
+        assert "止损93.00" in text
         assert "净值: $5,000.00" in text
 
     async def test_no_positions(self):
         text = await build_status_summary(_state(), _risk())
-        assert "系统管理持仓（0 个）" in text
+        assert "账户持仓（0 个" in text
 
-    async def test_ib_actual_positions_shown(self):
-        # 传 executor 时应展示 IBKR 账户实际持仓（含手动/历史仓）
+    async def test_regular_and_etf_split(self):
+        # 常规仓归"账户持仓"，排除名单 ETF 归"ETF 持仓（不交易）"
         class _Ex:
             async def fetch_ib_positions(self, state):
-                return [{"symbol": "TSLA", "qty": 50, "avg_cost": 240.5}]
+                return [
+                    {"symbol": "DNTH", "qty": 7, "avg_cost": 98.14},
+                    {"symbol": "QQQM", "qty": 3, "avg_cost": 293.56},
+                ]
 
-        st = _state()  # 系统管理持仓为空
+        st = _state(excluded_symbols=frozenset({"QQQM"}))
         text = await build_status_summary(st, _risk(), executor=_Ex())
-        assert "账户实际持仓（1 个）" in text and "TSLA 50股" in text
-        assert "系统管理持仓（0 个）" in text  # 两者分开展示
+        assert "账户持仓（1 个，系统管理）" in text and "DNTH 7股" in text
+        assert "ETF 持仓（1 个，不交易）" in text and "QQQM 3股" in text
+        # DNTH 不应出现在 ETF 段、QQQM 不应出现在账户持仓段（顺序校验）
+        acct_idx = text.index("账户持仓")
+        etf_idx = text.index("ETF 持仓")
+        assert text.index("DNTH") < etf_idx and text.index("QQQM") > acct_idx
 
     async def test_flags_shown(self):
         st = _state(paused=True, risk_halted=True)
