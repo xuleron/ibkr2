@@ -38,14 +38,14 @@ class TestSubmitExitAccountGuard:
         ok, _ = await ex.submit_exit(pos, "test", st)
         assert ok is False  # dry-run 未连接返回 False，但不是账户守卫拦的
 
-    async def test_empty_position_account_not_blocked(self):
-        # 持仓 account 为空（旧数据）→ 不被账户守卫拦（由上层 _drop_foreign 处理）
+    async def test_empty_position_account_refused_when_current_known(self):
+        # 当前账户已知、持仓 account 为空（无法核验的旧仓）→ 拒绝平仓（R3-P0-4 加强）
         ex = OrderExecutor(RiskConfig())
-        st = RuntimeState(ib=None, connected=False)
+        st = RuntimeState(ib=object(), connected=True)
         st.account_id = "DU_paper"
         pos = Position("AAPL", "TF", 10, 100.0, 93.0, "2026-07-08", account="")
         ok, _ = await ex.submit_exit(pos, "test", st)
-        assert ok is False  # dry-run，但通过了账户守卫
+        assert ok is False  # 被账户守卫拒绝
 
 
 class TestDropForeignPositions:

@@ -127,8 +127,9 @@ class OrderExecutor:
         # 防止 paper 会话去平 live 遗留持仓（反之亦然）
         cur_acct = self._acct(state)
         pos_acct = getattr(position, "account", "") or ""
-        if cur_acct and pos_acct and pos_acct != cur_acct:
-            LOG.error("账户隔离: 拒绝平仓 %s（持仓账户=%s ≠ 当前账户=%s）", sym, pos_acct, cur_acct)
+        if cur_acct and pos_acct != cur_acct:
+            # 当前账户已知时：持仓账户不同 或 为空(无法核验的旧仓)→ 一律拒绝（R3-P0-4）
+            LOG.error("账户隔离: 拒绝平仓 %s（持仓账户=%r ≠ 当前账户=%s）", sym, pos_acct, cur_acct)
             return False, 0.0
 
         # 交易排除名单：定投 ETF 等绝不平仓（最终安全防线，保护用户长期持有）

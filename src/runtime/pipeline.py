@@ -172,10 +172,12 @@ class TradingPipeline:
             self.state.candidate_pool = loaded
 
         LOG.info("管线启动，进入主循环")
-        await self._notify_startup()
+        # 启动即连接并解析当前账户（独立于 Telegram 通知，R3-P0-4/P1-10）
+        await self._ensure_connected()
         # 账户隔离：丢弃不属于当前账户的遗留持仓（防 paper 会话操作 live 遗留仓）
         self._drop_foreign_positions()
-        # 接管账户里系统未管理的常规持仓（_notify_startup 已尝试连接）
+        await self._notify_startup()
+        # 接管账户里系统未管理的常规持仓
         await self._adopt_untracked_positions()
         while not self._stop.is_set():
             phase = market_phase()
@@ -256,6 +258,7 @@ class TradingPipeline:
         if cfg_acct:
             self.state.account_id = cfg_acct
             LOG.info("当前账户(配置): %s", cfg_acct)
+            self._drop_foreign_positions()
             return
         try:
             accts = [a for a in (self.ib.managedAccounts() or []) if a]
@@ -264,6 +267,8 @@ class TradingPipeline:
         if len(accts) == 1:
             self.state.account_id = accts[0]
             LOG.info("当前账户(managedAccounts): %s", accts[0])
+            # 解析出账户后立即丢弃外账户遗留仓（R3-P0-4：不再仅启动一次）
+            self._drop_foreign_positions()
         elif len(accts) > 1:
             LOG.warning("检测到多个账户 %s 但未配置 IBKR_ACCOUNT，出于安全不下单/平仓", accts)
         else:
