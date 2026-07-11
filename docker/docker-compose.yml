@@ -22,8 +22,8 @@ services:
         IB_GATEWAY_IMAGE_TAG: ${IB_GATEWAY_IMAGE_TAG:-latest}
         APT_MIRROR: ${APT_MIRROR:-}
         PIP_INDEX_URL: ${PIP_INDEX_URL:-}
-    container_name: ibkr2-${BOT:-default}
-    hostname: ibkr2-trader-${BOT:-default}
+    container_name: ibkr2${BOT:+-${BOT}}
+    hostname: ibkr2-trader${BOT:+-${BOT}}
     restart: unless-stopped
 
     env_file:
@@ -50,7 +50,7 @@ services:
       - ../config:/app/config:ro
       - ../.env:/app/.env:ro
       # 持久化：SQLite 缓存、持仓/候选池快照、日志（含 Gateway 控制台日志）
-      - ../data/${BOT:-default}:/app/data
+      - ../data${BOT:+/${BOT}}:/app/data
       - ../logs:/app/logs
 
     healthcheck:
