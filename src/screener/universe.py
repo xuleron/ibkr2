@@ -50,20 +50,20 @@ def _scrape_wikipedia() -> tuple[list[str], dict[str, str]]:
         raise UniverseError(f"Wikipedia 抓取失败: {e}") from e
 
 
-def _load_from_cache() -> tuple[list[str] | None, dict[str, str]]:
-    """从本地缓存加载成分股列表 + 行业映射."""
+def _load_from_cache() -> tuple[list[str] | None, dict[str, str], str]:
+    """从本地缓存加载成分股列表 + 行业映射 + 缓存日期."""
     if not CACHE_FILE.is_file():
-        return None, {}
+        return None, {}, ""
     try:
         data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
         symbols = data.get("symbols", [])
         sector_map = data.get("sectors", {})
         cache_date = data.get("date", "")
         LOG.info("从缓存加载 S&P 500: %d 只 (日期: %s)", len(symbols), cache_date)
-        return symbols, sector_map
+        return symbols, sector_map, cache_date
     except Exception as e:
         LOG.warning("缓存读取失败: %s", e)
-        return None, {}
+        return None, {}, ""
 
 
 def _save_to_cache(symbols: list[str], sector_map: dict[str, str]) -> None:
@@ -95,15 +95,8 @@ async def fetch_sp500_symbols(force_refresh: bool = False) -> list[str]:
 
     # 检查缓存是否今日已刷新
     if not force_refresh:
-        cached, _ = _load_from_cache()
+        cached, _, cache_date = _load_from_cache()  # FIX-18: 一次读取含日期
         if cached and len(cached) >= 400:  # S&P 500 始终有 ~500 只
-            cache_date = ""
-            try:
-                if CACHE_FILE.is_file():
-                    data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
-                    cache_date = data.get("date", "")
-            except Exception:
-                pass
             if cache_date == today:
                 LOG.info("今日缓存已存在，跳过抓取")
                 return cached
@@ -122,7 +115,7 @@ async def fetch_sp500_symbols(force_refresh: bool = False) -> list[str]:
         LOG.warning("Wikipedia 抓取失败: %s", str(e))
 
     # 兜底：使用本地缓存
-    cached, _ = _load_from_cache()
+    cached, _, _ = _load_from_cache()
     if cached and len(cached) >= 400:
         LOG.warning("使用本地缓存兜底 (%d 只)", len(cached))
         return cached
@@ -136,5 +129,5 @@ def load_sector_map() -> dict[str, str]:
     应在 fetch_sp500_symbols() 之后调用（缓存已写入）。
     缓存缺失或无行业列时返回空 dict，R6 将降级为跳过。
     """
-    _, sector_map = _load_from_cache()
+    _, sector_map, _ = _load_from_cache()
     return sector_map

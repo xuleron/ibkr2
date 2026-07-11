@@ -233,7 +233,8 @@ class TradingPipeline:
         """确保 IBKR 连接，断则重连（持仓不动）."""
         if self.conn_mgr.is_connected:
             self.state.connected = True
-            await self._resolve_account()
+            if not self.state.account_id:  # FIX-17: 已有时跳过，省每 120s RPC
+                await self._resolve_account()
             return
         try:
             # 指数退避重连（5s/15s/30s/60s/120s）
@@ -402,20 +403,25 @@ class TradingPipeline:
         """盘中刷新活跃标的（持仓+候选池+财报窗口）的当日日线并写缓存.
 
         盘前拉的日线通常无当日 bar；不刷新会导致 ED 跳空/重校验用错行（R3-P0-2/P1-2）。
-        仅刷新活跃标的（数量小），避免全市场重拉。未连接时跳过。
+        仅刷新活跃标的（数量小），避免全市场重拉。断连时用 yfinance 兜底（FIX-16）。
         """
-        if not self.state.connected or self.state.ib is None:
-            return
         symbols = self._active_symbols()
         if not symbols:
             return
-        try:
-            results = await fetch_daily_bars_batch(self.ib, symbols, self.settings.data)
-            if results:
-                await self.cache.store_bars_batch(results, "ibkr")
-                LOG.debug("盘中刷新当日日线: %d 只", len(results))
-        except Exception as e:
-            LOG.debug("盘中刷新日线失败: %s", e)
+        if self.state.connected and self.state.ib is not None:
+            try:
+                results = await fetch_daily_bars_batch(self.ib, symbols, self.settings.data)
+                if results:
+                    await self.cache.store_bars_batch(results, "ibkr")
+                    LOG.debug("盘中刷新当日日线: %d 只", len(results))
+                    return
+            except Exception as e:
+                LOG.debug("IBKR 日线刷新失败，尝试 yfinance 兜底: %s", e)
+        # yfinance 兜底（断连或 IBKR 失败时）
+        lookback = self.settings.data.daily_bars_lookback_days
+        yf_results = await yf_fetch_batch(symbols, lookback)
+        if yf_results:
+            await self.cache.store_bars_batch(yf_results, "yfinance")
 
     # ── ACTIVE ─────────────────────────────────────────────────────
 
@@ -729,7 +735,7 @@ class TradingPipeline:
                 for sym in symbols:
                     contract = Stock(sym, "SMART", "USD")
                     contracts[sym] = contract
-                    ib.reqMktData(contract, "", False, False)
+                    ib.reqMktData(contract, "", True, False)  # snapshot 模式，免流式订阅
                     prices[sym] = 0.0  # 占位，稍后填充
                 await asyncio.sleep(2)  # 等待 tick 回填
                 for sym, contract in contracts.items():
