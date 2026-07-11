@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, time
 
 from src.config.settings import AccountConfig, RiskConfig
-from src.runtime.clock import now_et
+from src.runtime.clock import now_et, market_close_time
 from src.screener.indicators import sma, slope
 from src.strategy.base import EntrySignal, Position
 
@@ -293,9 +293,11 @@ class RiskManager:
 
     def _time_cutoff(self) -> bool:
         now = now_et()
-        # 收盘前禁开新仓
-        close_cut = self._parse_time(self.risk_config.market_close_cutoff)
-        if now.timetz().replace(tzinfo=None) >= close_cut:
+        # 收盘前禁开新仓（取配置值与实际收盘较早者，FIX-04）
+        config_cut = self._parse_time(self.risk_config.market_close_cutoff)
+        close_time = market_close_time(now.date())
+        effective_cut = min(config_cut, close_time)
+        if now.timetz().replace(tzinfo=None) >= effective_cut:
             return True
         # 周五 14:00 后
         if now.weekday() == 4:  # 周五

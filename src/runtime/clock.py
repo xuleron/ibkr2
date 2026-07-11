@@ -50,7 +50,7 @@ def is_nyse_trading_day(d: date | None = None) -> bool:
     return not _is_nyse_holiday(d)
 
 
-def _market_close_time(d: date | None = None) -> time:
+def market_close_time(d: date | None = None) -> time:
     """返回当日收盘时间。早收日返回 13:00，默认 16:00（P2-19）."""
     d = d or now_et().date()
     try:
@@ -75,7 +75,7 @@ def is_regular_session_open_at(dt: datetime | None = None) -> bool:
     if not is_nyse_trading_day(dt.date()):
         return False
     t = dt.timetz()
-    close_time = _market_close_time(dt.date())
+    close_time = market_close_time(dt.date())
     return REGULAR_OPEN <= t < close_time
 
 
@@ -87,7 +87,7 @@ def market_phase(dt: datetime | None = None) -> MarketPhase:
     | PRE_MARKET | 08:00–09:30 | 盘前准备 |
     | ACTIVE | 09:30–14:00 | 活跃交易 |
     | BASE_WINDOW | 14:00–15:45 | 午后建仓窗口 |
-    | POST_MARKET | 16:00+ | 盘后 |
+    | POST_MARKET | 收盘后 | 盘后 |
     | CLOSED | 其他时间/非交易日 | 休市 |
     """
     dt = dt or now_et()
@@ -98,14 +98,15 @@ def market_phase(dt: datetime | None = None) -> MarketPhase:
         return "CLOSED"
     if t < REGULAR_OPEN:
         return "PRE_MARKET"
+    # FIX-01: 先查收盘时间，早收日提前返回 POST_MARKET
+    close_time = market_close_time(dt.date())
+    if t >= close_time:
+        return "POST_MARKET"
     if t < BASE_WINDOW_START:
         return "ACTIVE"
     if t < BASE_WINDOW_END:
         return "BASE_WINDOW"
-    close_time = _market_close_time(dt.date())
-    if t < close_time:
-        return "ACTIVE"
-    return "POST_MARKET"
+    return "ACTIVE"
 
 
 def get_last_n_trading_days(n: int) -> list[date]:
