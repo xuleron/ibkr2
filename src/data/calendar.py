@@ -65,13 +65,78 @@ def get_last_n_trading_days(n: int) -> list[date]:
     return trading_days[-n:]
 
 
-# ── 财报日历 (Phase 5 完善) ──────────────────────────────────────────────
+# ── 财报日历 ──────────────────────────────────────────────────────────
+
+
+def _to_date(val) -> date | None:
+    """把 yfinance 返回的各种日期类型统一转为 date（兼容 Timestamp/datetime/str）."""
+    if val is None:
+        return None
+    # pandas.Timestamp / datetime 都有 .date()
+    if hasattr(val, "date") and not isinstance(val, str):
+        try:
+            return val.date()
+        except Exception:
+            pass
+    if isinstance(val, date) and not hasattr(val, "hour"):
+        return val
+    s = str(val).strip()
+    if not s:
+        return None
+    try:
+        from datetime import datetime as _dt
+        return _dt.strptime(s[:10], "%Y-%m-%d").date()
+    except Exception:
+        return None
+
+
+async def get_earnings_calendar(
+    symbols: list[str], reference: date | None = None
+) -> dict[str, date]:
+    """获取各标的**最近一次已过（≤参考日）的财报日**.
+
+    用 yfinance get_earnings_dates() 拉历史+未来财报日，取 ≤ 参考日中最接近的一个。
+    这样才能在财报后 T+0/T+1/T+2 窗口命中（旧实现只取"下一财报日"，财报后立即
+    翻到下一季度，导致 ED 几乎不触发）。失败/无数据的标的跳过。
+    """
+    import asyncio
+
+    ref = reference or now_et().date()
+    result: dict[str, date] = {}
+
+    async def _fetch_one(sym: str) -> None:
+        try:
+            import yfinance as yf
+
+            loop = asyncio.get_running_loop()
+            ticker = yf.Ticker(sym)
+            df = await loop.run_in_executor(None, lambda: ticker.get_earnings_dates(limit=8))
+            if df is None or len(df) == 0:
+                return
+            past: list[date] = []
+            for idx in df.index:
+                d = _to_date(idx)
+                if d is not None and d <= ref:
+                    past.append(d)
+            if past:
+                result[sym] = max(past)  # 最近一次已过财报日
+        except Exception:
+            pass
+
+    sem = asyncio.Semaphore(20)
+
+    async def _bounded(sym: str) -> None:
+        async with sem:
+            await _fetch_one(sym)
+
+    await asyncio.gather(*[_bounded(s) for s in symbols])
+    return result
 
 
 async def get_next_earnings_dates(symbols: list[str]) -> dict[str, date]:
-    """获取股票的下一财报日期.
+    """获取股票的下一财报日期（保留，供其他用途）.
 
-    使用 yfinance 批量拉取，Phase 5 会增强此功能.
+    使用 yfinance calendar 拉取。
     """
     import asyncio
 
@@ -81,21 +146,17 @@ async def get_next_earnings_dates(symbols: list[str]) -> dict[str, date]:
         try:
             import yfinance as yf
             ticker = yf.Ticker(sym)
-            # yfinance 的 calendar 返回 dict，可能包含 'Earnings Date'
             loop = asyncio.get_running_loop()
             info = await loop.run_in_executor(None, lambda: ticker.calendar)
             if info is not None and "Earnings Date" in info:
                 earnings_dates = info["Earnings Date"]
                 if isinstance(earnings_dates, list) and len(earnings_dates) > 0:
-                    ed = earnings_dates[0]
-                    if isinstance(ed, str):
-                        from datetime import datetime as dt
-                        ed = dt.strptime(ed[:10], "%Y-%m-%d").date()
-                    result[sym] = ed
+                    d = _to_date(earnings_dates[0])
+                    if d is not None:
+                        result[sym] = d
         except Exception:
             pass
 
-    # 限制并发
     sem = asyncio.Semaphore(20)
 
     async def _bounded(sym: str) -> None:
@@ -108,31 +169,27 @@ async def get_next_earnings_dates(symbols: list[str]) -> dict[str, date]:
 
 async def get_todays_earnings(
     symbols: list[str], reference: date | None = None
-) -> list[str]:
-    """返回今日或昨日发财报的标的（供事件驱动 T+1/T+2 窗口用）.
+) -> tuple[list[str], dict[str, date]]:
+    """返回财报窗口内（T+0/T+1/T+2）的标的 + 各标的真实财报日.
 
-    事件驱动窗口覆盖财报后第 1、2 个交易日，因此把财报日 == 今日
-    或 == 上一交易日的标的都纳入。
-
-    Args:
-        symbols: 待检查的标的（通常是候选池 + 已持仓）
-        reference: 参考日期，默认今日 (ET)
+    事件驱动窗口覆盖财报日当日及后 2 个交易日，因此把最近已过财报日
+    ∈ {今日, 前1交易日, 前2交易日} 的标的纳入。
 
     Returns:
-        命中财报窗口的标的列表
+        (命中标的列表, {symbol: 真实财报日})
     """
     ref = reference or now_et().date()
     try:
-        prev_days = get_last_n_trading_days(1)
-        prev_day = prev_days[-1] if prev_days else None
+        recent = set(get_last_n_trading_days(2))  # 前 1、2 个交易日
     except Exception:
-        prev_day = None
+        recent = set()
+    recent.add(ref)  # T+0
 
-    earnings_dates = await get_next_earnings_dates(symbols)
+    calendar = await get_earnings_calendar(symbols, reference=ref)
     hits: list[str] = []
-    for sym, ed in earnings_dates.items():
-        if ed == ref or (prev_day is not None and ed == prev_day):
+    for sym, ed in calendar.items():
+        if ed in recent:
             hits.append(sym)
 
-    LOG.info("今日财报窗口命中: %d 只 (参考日 %s)", len(hits), ref)
-    return hits
+    LOG.info("财报窗口(T+0/1/2)命中: %d 只 (参考日 %s)", len(hits), ref)
+    return hits, calendar

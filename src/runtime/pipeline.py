@@ -281,7 +281,9 @@ class TradingPipeline:
         try:
             watch = list((self.state.candidate_pool.candidates if self.state.candidate_pool else {}).keys())
             watch += list(self.state.positions.keys())
-            self.state.earnings_today = await get_todays_earnings(list(set(watch)))
+            hits, calendar = await get_todays_earnings(list(set(watch)))
+            self.state.earnings_today = hits
+            self.state.earnings_calendar = calendar  # 写入真实财报日（R2-P2-20）
         except Exception as e:
             LOG.warning("财报日历获取失败: %s", e)
             self.state.earnings_today = []
@@ -677,12 +679,15 @@ class TradingPipeline:
             prev_close = float(df["close"].iloc[-2])
             today_open = float(df["open"].iloc[-1])
             current = live_prices.get(sym) or float(df["close"].iloc[-1])
+            # 真实财报日（R2-P1-1）：优先用日历映射，缺失回退交易日
+            ed_date = self.state.earnings_calendar.get(sym)
+            ed_str = ed_date.isoformat() if ed_date else self.state.trading_day
             snapshots[sym] = MarketSnapshot(
                 symbol=sym,
                 prev_close=prev_close,
                 today_open=today_open,
                 current_price=current,
-                earnings_date=self.state.trading_day,
+                earnings_date=ed_str,
             )
         return snapshots
 
