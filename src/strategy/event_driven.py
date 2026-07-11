@@ -119,8 +119,15 @@ class EarningsStatsTracker:
         self._save()
 
     def accuracy(self, provider: str | None = None) -> float:
-        """LLM 判断准确率（POSITIVE→涨 或 NEGATIVE→跌 视为正确）."""
-        done = [r for r in self.records if r.get("profitable") is not None]
+        """LLM 判断准确率（POSITIVE→涨 或 NEGATIVE→跌 视为正确）.
+
+        只统计有方向判断（POSITIVE/NEGATIVE）的样本；NEUTRAL 是"放行纯价格信号"
+        不代表 LLM 方向判断，计入分母会拉低准确率、误伤 provider（R3-P1-9）。
+        """
+        done = [
+            r for r in self.records
+            if r.get("profitable") is not None and r.get("llm_judgment") in ("POSITIVE", "NEGATIVE")
+        ]
         if provider:
             done = [r for r in done if r.get("llm_provider") == provider]
         if not done:
@@ -234,7 +241,9 @@ class EventDrivenStrategy(Strategy):
         # （回退纯价格信号），避免被不可靠的 provider 误导
         if used_provider and judgment != "NEUTRAL":
             done = [r for r in self.stats.records
-                    if r.get("profitable") is not None and r.get("llm_provider") == used_provider]
+                    if r.get("profitable") is not None
+                    and r.get("llm_judgment") in ("POSITIVE", "NEGATIVE")
+                    and r.get("llm_provider") == used_provider]
             if len(done) >= 10 and self.stats.accuracy(used_provider) < 0.5:
                 LOG.info("%s: provider=%s 准确率<50%%(n=%d)，判断降级 NEUTRAL", snap.symbol, used_provider, len(done))
                 judgment = "NEUTRAL"

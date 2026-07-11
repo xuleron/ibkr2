@@ -103,6 +103,7 @@ async def get_earnings_calendar(
 
     ref = reference or now_et().date()
     result: dict[str, date] = {}
+    fail_count = [0]
 
     async def _fetch_one(sym: str) -> None:
         try:
@@ -120,8 +121,9 @@ async def get_earnings_calendar(
                     past.append(d)
             if past:
                 result[sym] = max(past)  # 最近一次已过财报日
-        except Exception:
-            pass
+        except Exception as e:
+            fail_count[0] += 1
+            LOG.debug("财报日拉取失败 %s: %s", sym, e)
 
     sem = asyncio.Semaphore(20)
 
@@ -130,6 +132,9 @@ async def get_earnings_calendar(
             await _fetch_one(sym)
 
     await asyncio.gather(*[_bounded(s) for s in symbols])
+    # 汇总日志：ED 长期零触发时可据此归因（R3-P1-8）
+    if symbols:
+        LOG.info("财报日历: 查询 %d 只，命中 %d，失败 %d", len(symbols), len(result), fail_count[0])
     return result
 
 
@@ -170,19 +175,16 @@ async def get_next_earnings_dates(symbols: list[str]) -> dict[str, date]:
 async def get_todays_earnings(
     symbols: list[str], reference: date | None = None
 ) -> tuple[list[str], dict[str, date]]:
-    """返回财报窗口内（T+0/T+1/T+2）的标的 + 各标的真实财报日.
+    """返回财报窗口内（T+0/T+1，第 1、2 个交易日）的标的 + 各标的真实财报日.
 
-    事件驱动窗口覆盖财报日当日及后 2 个交易日，因此把最近已过财报日
-    ∈ {今日, 前1交易日, 前2交易日} 的标的纳入。
+    对齐设计 §4.3「财报后第 1、第 2 个交易日」：窗口 = {今日 T+0, 前 1 个交易日 T+1}。
+    （R3-P1-3：去掉多出的 T+2；R3-P1-4：交易日相对 reference 而非固定"现在"）
 
     Returns:
         (命中标的列表, {symbol: 真实财报日})
     """
     ref = reference or now_et().date()
-    try:
-        recent = set(get_last_n_trading_days(2))  # 前 1、2 个交易日
-    except Exception:
-        recent = set()
+    recent = set(_prev_trading_days(ref, 1))  # 前 1 个交易日（相对 reference）
     recent.add(ref)  # T+0
 
     calendar = await get_earnings_calendar(symbols, reference=ref)
@@ -191,5 +193,21 @@ async def get_todays_earnings(
         if ed in recent:
             hits.append(sym)
 
-    LOG.info("财报窗口(T+0/1/2)命中: %d 只 (参考日 %s)", len(hits), ref)
+    LOG.info("财报窗口(T+0/T+1)命中: %d 只 (参考日 %s)", len(hits), ref)
     return hits, calendar
+
+
+def _prev_trading_days(ref: date, n: int) -> list[date]:
+    """返回 ref 之前的 n 个交易日（相对 ref，非相对当前）."""
+    try:
+        import pandas as pd
+        import pandas_market_calendars as mcal
+
+        cal = mcal.get_calendar("XNYS")
+        start = pd.Timestamp(ref) - pd.Timedelta(days=n * 2 + 10)
+        sched = cal.schedule(start_date=start, end_date=pd.Timestamp(ref))
+        days = [d.date() for d in sched.index if d.date() < ref]
+        return days[-n:]
+    except Exception as e:
+        LOG.debug("_prev_trading_days 失败: %s", e)
+        return []

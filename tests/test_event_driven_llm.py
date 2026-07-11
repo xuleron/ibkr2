@@ -224,6 +224,19 @@ class TestEarningsStats:
     def test_empty_accuracy(self, tmp_path):
         assert EarningsStatsTracker(tmp_path / "stats.json").accuracy() == 0.0
 
+    def test_accuracy_excludes_neutral(self, tmp_path):
+        # NEUTRAL 记录不计入分母（R3-P1-9）
+        s = EarningsStatsTracker(tmp_path / "stats.json")
+        s.record_entry("A", "2026-07-08", "POSITIVE", "openai", 100.0)
+        s.record_exit("A", "2026-07-08", 110.0)  # 方向对
+        # 一堆 NEUTRAL 亏损记录（原实现会把准确率拉到 0.33）
+        for sym in ("B", "C"):
+            s.record_entry(sym, "2026-07-08", "NEUTRAL", "openai", 100.0)
+            s.record_exit(sym, "2026-07-08", 90.0)
+        # 只统计有方向的样本 → 1/1 = 1.0
+        assert s.accuracy("openai") == 1.0
+
+
     def test_persistence_roundtrip(self, tmp_path):
         path = tmp_path / "stats.json"
         s1 = EarningsStatsTracker(path)

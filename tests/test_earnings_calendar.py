@@ -61,18 +61,19 @@ class TestGetEarningsCalendar:
 
 
 class TestGetTodaysEarnings:
-    async def test_t0_t1_t2_window(self):
+    async def test_t0_t1_window_excludes_t2(self):
+        # 对齐设计：只 T+0/T+1，排除 T+2（R3-P1-3）
         ref = date(2026, 7, 10)  # 周五
-        # 前 2 个交易日 = 7/9, 7/8
         cal_map = {
             "T0": date(2026, 7, 10),   # 当日
             "T1": date(2026, 7, 9),    # 前1交易日
-            "T2": date(2026, 7, 8),    # 前2交易日
+            "T2": date(2026, 7, 8),    # 前2交易日 → 应排除
             "OLD": date(2026, 7, 1),   # 太早
         }
         with patch.object(cal, "get_earnings_calendar", return_value=cal_map), \
-             patch.object(cal, "get_last_n_trading_days", return_value=[date(2026, 7, 8), date(2026, 7, 9)]):
+             patch.object(cal, "_prev_trading_days", return_value=[date(2026, 7, 9)]):
             hits, calendar = await cal.get_todays_earnings(list(cal_map), reference=ref)
-        assert set(hits) == {"T0", "T1", "T2"}
-        assert "OLD" not in hits
+        assert set(hits) == {"T0", "T1"}
+        assert "T2" not in hits and "OLD" not in hits
         assert calendar == cal_map  # 返回真实财报日映射
+
