@@ -437,9 +437,9 @@ class TradingPipeline:
         held = set(self.state.positions.keys()) | {s.symbol for s in self.state.pending_queue}
 
         signals = []
-        # 趋势追踪
+        # 趋势追踪（传入实时价，盘中定仓/止损用实时价而非扫描时价，R2-P1-7）
         if self.state.candidate_pool is not None:
-            signals += await self.tf.evaluate(self.state.candidate_pool, held)
+            signals += await self.tf.evaluate(self.state.candidate_pool, held, live_prices=live_prices)
 
         # 事件驱动
         if allow_ed and self.state.earnings_today:

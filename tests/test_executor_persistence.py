@@ -14,8 +14,8 @@ from src.screener.filters import ScoredCandidate
 from src.strategy.base import Position
 
 
-def _cand(symbol, price=100.0, score=90.0) -> ScoredCandidate:
-    return ScoredCandidate(symbol=symbol, composite_score=score, condition="A",
+def _cand(symbol, price=100.0, score=90.0, condition="A") -> ScoredCandidate:
+    return ScoredCandidate(symbol=symbol, composite_score=score, condition=condition,
                            base_score=60.0, rs_score=85.0, sma50_slope=0.5,
                            rvol=1.5, last_price=price)
 
@@ -304,11 +304,28 @@ class TestCandidatePool:
 
     def test_revalidate_moves_to_watchlist_on_spike(self):
         pool = CandidatePool()
-        pool.update([_cand("A", price=100)])
+        pool.update([_cand("X", price=100, condition="B")])  # 非突破首日
         # 昨收 100，现价 107 → 涨 7% > 6% → 观察列表
-        result = pool.revalidate({"A": 107.0}, previous_close={"A": 100.0})
-        assert "A" in result["moved_to_watchlist"]
-        assert "A" not in pool.candidates and "A" in pool.watchlist
+        result = pool.revalidate({"X": 107.0}, previous_close={"X": 100.0})
+        assert "X" in result["moved_to_watchlist"]
+        assert "X" not in pool.candidates and "X" in pool.watchlist
+
+    def test_breakout_first_day_exempt_from_watchlist(self):
+        # 条件A(突破首日)涨超6%不移观察列表（R2-P2-11）
+        pool = CandidatePool()
+        pool.update([_cand("BRK", price=100, condition="A")])
+        result = pool.revalidate({"BRK": 108.0}, previous_close={"BRK": 100.0})
+        assert "BRK" not in result["moved_to_watchlist"]
+        assert "BRK" in pool.candidates
+
+    def test_watchlist_restore_on_pullback(self):
+        # 涨幅回落后从观察列表回迁候选池（R2-P2-12）
+        pool = CandidatePool()
+        pool.update([_cand("X", price=100, condition="B")])
+        pool.revalidate({"X": 108.0}, previous_close={"X": 100.0})  # 先进观察列表
+        assert "X" in pool.watchlist
+        result = pool.revalidate({"X": 103.0}, previous_close={"X": 100.0})  # 涨幅回落到3%
+        assert "X" in result["restored"] and "X" in pool.candidates and "X" not in pool.watchlist
 
     def test_revalidate_keeps_healthy(self):
         pool = CandidatePool()

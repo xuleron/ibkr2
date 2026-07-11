@@ -135,8 +135,8 @@ class CandidatePool:
                     LOG.info("重校验: %s 跌破 SMA50 (price=%.2f sma50=%.2f)", sym, price, sma50)
                     continue
 
-            # 检查 2: 当日涨幅 > 6%
-            if previous_close:
+            # 检查 2: 当日涨幅 > 6%（突破首日=条件A 例外，不防追高，R2-P2-11）
+            if previous_close and cand.condition != "A":
                 prev_close = previous_close.get(sym)
                 if prev_close and prev_close > 0:
                     gain_pct = (price / prev_close - 1) * 100
@@ -147,15 +147,34 @@ class CandidatePool:
                         watchlisted.append(sym)
                         LOG.info("重校验: %s 涨幅 %.1f%% > %.0f%%，移入观察列表", sym, gain_pct, INTRADAY_GAIN_MAX_PCT)
 
-        if removed or watchlisted:
+        # watchlist 回迁（R2-P2-12）：涨幅回落到阈值内且未跌破 SMA50 → 放回候选
+        restored: list[str] = []
+        for sym, cand in list(self.watchlist.items()):
+            price = live_prices.get(sym)
+            if price is None:
+                continue
+            prev_close = (previous_close or {}).get(sym)
+            sma50 = (sma50_values or {}).get(sym)
+            gain_ok = True
+            if prev_close and prev_close > 0:
+                gain_ok = (price / prev_close - 1) * 100 <= INTRADAY_GAIN_MAX_PCT
+            sma_ok = not (sma50 and price < sma50 * SMA50_BELOW_THRESHOLD)
+            if gain_ok and sma_ok:
+                self.candidates[sym] = cand
+                self.watchlist.pop(sym, None)
+                restored.append(sym)
+                LOG.info("重校验: %s 涨幅回落，从观察列表回迁候选池", sym)
+
+        if removed or watchlisted or restored:
             LOG.info(
-                "重校验完成: removed=%d watchlisted=%d candidates=%d",
+                "重校验完成: removed=%d watchlisted=%d restored=%d candidates=%d",
                 len(removed),
                 len(watchlisted),
+                len(restored),
                 len(self.candidates),
             )
 
-        return {"removed": removed, "moved_to_watchlist": watchlisted}
+        return {"removed": removed, "moved_to_watchlist": watchlisted, "restored": restored}
 
     # ── 快照持久化 ─────────────────────────────────────────────────
 

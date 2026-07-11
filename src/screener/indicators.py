@@ -111,13 +111,14 @@ def rs_score(
 
 
 def compute_all_indicators(
-    df: pd.DataFrame, spy_df: pd.DataFrame | None = None
+    df: pd.DataFrame, spy_df: pd.DataFrame | None = None, sma50_slope_days: int = 3
 ) -> dict:
     """一次性计算所有指标.
 
     Args:
         df: 股票 OHLCV DataFrame (index=date)
         spy_df: SPY 基准 DataFrame，用于 RS 计算
+        sma50_slope_days: SMA50 斜率的线性回归回看天数（来自 screener 配置）
 
     Returns:
         指标字典: {
@@ -141,10 +142,11 @@ def compute_all_indicators(
     result["atr14"] = atr(high, low, close, 14)
     result["rvol"] = rvol(df, 20)
 
-    # SMA50 3 日斜率
+    # SMA50 斜率（回看天数来自配置，R2-P1-11）
     sma50_series = result["sma50"]
-    if len(sma50_series.dropna()) >= 3:
-        result["sma50_slope"] = slope(sma50_series.dropna(), 3)
+    days = max(2, int(sma50_slope_days))
+    if len(sma50_series.dropna()) >= days:
+        result["sma50_slope"] = slope(sma50_series.dropna(), days)
     else:
         result["sma50_slope"] = 0.0
 

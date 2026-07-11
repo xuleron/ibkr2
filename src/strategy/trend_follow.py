@@ -66,25 +66,30 @@ class TrendFollowStrategy(Strategy):
         candidate_pool: CandidatePool,
         held_symbols: set[str],
         limit: int | None = None,
+        live_prices: dict[str, float] | None = None,
     ) -> list[EntrySignal]:
         """从候选池生成入场信号.
 
         候选已在筛选阶段满足入场条件，这里只做：
         - 排除已持仓标的
-        - 计算固定止损价
+        - 用实时价（有则用，否则回退候选 last_price）计算入场价/止损
         - 转为 EntrySignal（按 composite 降序）
 
         Args:
             candidate_pool: 活跃候选池
             held_symbols: 已持仓 / 已排队的标的，避免重复建仓
             limit: 最多返回的信号数
+            live_prices: {symbol: 实时价}，用于盘中定仓/止损（R2-P1-7）
         """
+        live_prices = live_prices or {}
         signals: list[EntrySignal] = []
         for cand in candidate_pool.ranked(limit=limit):
             sym = cand.symbol.upper()
             if sym in held_symbols:
                 continue
-            entry = cand.last_price
+            # 优先用实时价（盘中），否则回退扫描时的候选价
+            lp = live_prices.get(sym)
+            entry = lp if (lp and lp > 0) else cand.last_price
             if entry <= 0:
                 continue
             stop = round(entry * (1.0 - self.params.stop_loss_pct), 2)
@@ -141,6 +146,16 @@ class TrendFollowStrategy(Strategy):
         """单个持仓退出判断，返回 None 表示继续持有."""
         df = await self.cache.get_bars(pos.symbol, lookback_days=365)
         if df is None or df.empty or len(df) < 55:
+            # 数据不足仍检查固定止损（R2-P2-19），避免裸奔
+            if df is not None and not df.empty:
+                close = float(df["close"].iloc[-1])
+                price = live_price if (live_price and live_price > 0) else close
+                if price <= pos.stop_price:
+                    return ExitDecision(position=pos, reason=f"止损触发(数据不足) price={price:.2f} <= stop={pos.stop_price:.2f}",
+                                        exit_shares=pos.shares, kind="FULL")
+            elif live_price and live_price > 0 and live_price <= pos.stop_price:
+                return ExitDecision(position=pos, reason=f"止损触发(无日线) price={live_price:.2f} <= stop={pos.stop_price:.2f}",
+                                    exit_shares=pos.shares, kind="FULL")
             return None
 
         indicators = compute_all_indicators(df, None)
@@ -165,9 +180,9 @@ class TrendFollowStrategy(Strategy):
             return ExitDecision(position=pos, reason=f"止损触发 price={price:.2f} <= stop={pos.stop_price:.2f}",
                                 exit_shares=pos.shares, kind="FULL")
 
-        # 2. 死叉退出：SMA50 下穿 SMA200
-        if self.params.sma50_death_cross_exit and sma50 and sma200 and sma50 < sma200:
-            return ExitDecision(position=pos, reason=f"死叉退出 SMA50={sma50:.2f} < SMA200={sma200:.2f}",
+        # 2. 死叉退出：SMA50 下穿 SMA200（用下穿事件而非状态，R2-P2-13）
+        if self.params.sma50_death_cross_exit and self._death_cross(sma50_series, sma200_series):
+            return ExitDecision(position=pos, reason=f"死叉退出 SMA50 下穿 SMA200",
                                 exit_shares=pos.shares, kind="FULL")
 
         # 3. 连续 3 日跌破 SMA50
@@ -219,3 +234,19 @@ class TrendFollowStrategy(Strategy):
             return False
         tail = aligned.iloc[-n:]
         return bool((tail.iloc[:, 0] < tail.iloc[:, 1]).all())
+
+    @staticmethod
+    def _death_cross(sma50_series, sma200_series) -> bool:
+        """死叉下穿事件：前一日 SMA50 ≥ SMA200 且今日 SMA50 < SMA200（R2-P2-13）.
+
+        用穿越事件而非"当前 SMA50 < SMA200"状态，避免持有期间只要处于死叉
+        状态就反复触发（本应只在刚下穿那一刻退出）。
+        """
+        if sma50_series is None or sma200_series is None:
+            return False
+        aligned = pd.concat([sma50_series, sma200_series], axis=1).dropna()
+        if len(aligned) < 2:
+            return False
+        prev50, prev200 = aligned.iloc[-2, 0], aligned.iloc[-2, 1]
+        cur50, cur200 = aligned.iloc[-1, 0], aligned.iloc[-1, 1]
+        return bool(prev50 >= prev200 and cur50 < cur200)

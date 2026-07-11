@@ -85,14 +85,15 @@ class TestExitStopLoss:
 
 class TestExitDeathCross:
     async def test_death_cross_exits(self):
-        # 构造 SMA50 < SMA200：先长期高位后近期下跌，使短均线下穿长均线
-        closes = np.concatenate([np.linspace(200, 250, 150), np.linspace(250, 120, 110)])
-        df = make_ohlcv(closes)
-        tf = TrendFollowStrategy(TrendFollowParams(sma50_death_cross_exit=True), FakeCache(default=df))
-        # 用高止损避免先触发止损；仅验证死叉路径
-        pos = _pos(entry=120.0, stop=1.0, r_unit=100.0, hwm=120.0)
-        dec = await tf._check_one(pos, live_price=125.0)
-        assert dec and "死叉" in dec.reason
+        # 死叉需为"下穿事件"：前一日 SMA50≥SMA200 且今日 SMA50<SMA200（R2-P2-13）
+        # 直接验证 _death_cross 辅助（精确控制穿越发生在最后一根）
+        import pandas as pd
+        s50 = pd.Series([101, 101, 100, 99])   # 最后一根跌破
+        s200 = pd.Series([100, 100, 100, 100])
+        assert TrendFollowStrategy._death_cross(s50, s200) is True
+        # 已在死叉状态（前一日就已 <）→ 非新下穿事件 → False
+        s50b = pd.Series([99, 98, 97, 96])
+        assert TrendFollowStrategy._death_cross(s50b, s200) is False
 
     async def test_no_death_cross_in_uptrend(self):
         df = make_ohlcv(np.linspace(80, 200, 260))  # SMA50 > SMA200
@@ -179,8 +180,18 @@ class TestCheckExitsDispatch:
         # 只应处理 AAPL(TF)
         assert all(d.position.symbol == "AAPL" for d in decisions)
 
-    async def test_insufficient_data_no_exit(self):
-        df = make_ohlcv(np.linspace(100, 110, 30))  # < 55
+    async def test_insufficient_data_holds_when_above_stop(self):
+        # 数据不足(<55)且价格在止损上方 → 继续持有
+        df = make_ohlcv(np.linspace(100, 110, 30))
         tf = TrendFollowStrategy(TrendFollowParams(), FakeCache(default=df))
-        dec = await tf._check_one(_pos(), live_price=50.0)
+        pos = _pos(entry=120.0, stop=111.6)
+        dec = await tf._check_one(pos, live_price=115.0)  # 高于止损
         assert dec is None
+
+    async def test_insufficient_data_still_stops_out(self):
+        # 数据不足(<55)但价格跌破止损 → 仍止损，不裸奔（R2-P2-19）
+        df = make_ohlcv(np.linspace(100, 110, 30))
+        tf = TrendFollowStrategy(TrendFollowParams(), FakeCache(default=df))
+        pos = _pos(entry=120.0, stop=111.6)
+        dec = await tf._check_one(pos, live_price=50.0)  # 远低于止损
+        assert dec and dec.kind == "FULL" and "止损" in dec.reason

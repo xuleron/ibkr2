@@ -162,7 +162,7 @@ class TrendFollowingScreener:
             return None
 
         # 计算指标
-        indicators = compute_all_indicators(df, self.spy_df)
+        indicators = compute_all_indicators(df, self.spy_df, self.params.cond_b_slope_days)
         if not indicators or indicators.get("rs_score", 0) == 0:
             return None
 

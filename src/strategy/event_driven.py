@@ -223,13 +223,21 @@ class EventDrivenStrategy(Strategy):
         # 条件 5 前置: 计算趋势方向
         trend_up = await self._trend_up(snap.symbol)
 
-        # 条件 3(LLM): 判断方向与跳空一致
-        judgment = await self.llm.judge_earnings_impact(
+        # 条件 3(LLM): 判断方向与跳空一致（记录实际使用的 provider，R2-P2-7）
+        judgment, used_provider = await self.llm.judge_earnings_impact_ex(
             symbol=snap.symbol,
             headline=snap.headline or f"{snap.symbol} 财报",
             summary=snap.summary or "",
             price_direction=gap_dir,
         )
+        # LLM 准确率闭环（R2-P2-10）：某 provider 样本足够且准确率<50% → 判断降级为 NEUTRAL
+        # （回退纯价格信号），避免被不可靠的 provider 误导
+        if used_provider and judgment != "NEUTRAL":
+            done = [r for r in self.stats.records
+                    if r.get("profitable") is not None and r.get("llm_provider") == used_provider]
+            if len(done) >= 10 and self.stats.accuracy(used_provider) < 0.5:
+                LOG.info("%s: provider=%s 准确率<50%%(n=%d)，判断降级 NEUTRAL", snap.symbol, used_provider, len(done))
+                judgment = "NEUTRAL"
         # 向上跳空需要 LLM 非 NEGATIVE（NEUTRAL 放行 = 回退纯价格信号）
         if judgment == "NEGATIVE":
             LOG.info("%s LLM 判断 NEGATIVE 与向上跳空冲突，跳过", snap.symbol)
@@ -259,7 +267,7 @@ class EventDrivenStrategy(Strategy):
                 "gap_pct": round(gap_pct, 4),
                 "gap_dir": gap_dir,
                 "llm_judgment": judgment,
-                "llm_provider": self.llm.config.provider,
+                "llm_provider": used_provider or self.llm.config.provider,
                 "size_mult": size_mult,
                 "trend_up": trend_up,
                 "earnings_date": snap.earnings_date,

@@ -137,9 +137,10 @@ class RiskManager:
             if sym in state.positions or sym in state.no_retry_today:
                 continue
 
-            # R3: 持仓上限 → 排队（不拒绝）
+            # R3: 持仓上限 → 排队（不拒绝）。按 symbol 去重，避免同标的重复入队
+            # （EntrySignal 含 created_at，`sig not in queue` 的对象相等判断不可靠，R2-P2-16）
             if open_count + len(orders) >= self.risk.max_positions:
-                if sig not in state.pending_queue:
+                if sym not in {s.symbol for s in state.pending_queue}:
                     state.pending_queue.append(sig)
                 LOG.info("R3: 持仓已满 (%d)，%s 进入排队", self.risk.max_positions, sym)
                 continue

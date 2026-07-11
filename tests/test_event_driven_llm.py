@@ -36,6 +36,7 @@ class StubLLM:
 
     def __init__(self, judgment: str = "NEUTRAL", provider: str = "openai") -> None:
         self._judgment = judgment
+        self._provider = provider
 
         class _Cfg:
             pass
@@ -45,6 +46,9 @@ class StubLLM:
 
     async def judge_earnings_impact(self, symbol, headline, summary, price_direction) -> str:
         return self._judgment
+
+    async def judge_earnings_impact_ex(self, symbol, headline, summary, price_direction):
+        return self._judgment, self._provider
 
 
 def _ed(cache, llm, stats, params=None) -> EventDrivenStrategy:

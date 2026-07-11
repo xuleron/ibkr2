@@ -58,6 +58,58 @@ class LLMClient:
             "POSITIVE" / "NEGATIVE" / "NEUTRAL"
             任何失败/超时/未配置 → "NEUTRAL"（放行到纯价格信号）
         """
+        judgment, _ = await self.judge_earnings_impact_ex(symbol, headline, summary, price_direction)
+        return judgment
+
+    async def judge_earnings_impact_ex(
+        self, symbol: str, headline: str, summary: str, price_direction: str
+    ) -> tuple[str, str]:
+        """同 judge_earnings_impact，但同时返回实际使用的 provider 名（R2-P2-7）.
+
+        Returns:
+            (judgment, provider_name)；未调用任何 provider 时 provider_name 为 ""。
+        """
+        if not self.config.enabled or not self.available:
+            return "NEUTRAL", ""
+
+        prompt = (
+            f"股票代码: {symbol}\n"
+            f"开盘跳空方向: {price_direction}\n"
+            f"财报标题: {headline}\n"
+            f"财报摘要: {summary}\n\n"
+            f"该财报对股价的方向性影响是？只回答 POSITIVE / NEGATIVE / NEUTRAL。"
+        )
+
+        result = await self._try_provider(self.primary, prompt, symbol)
+        if result is not None:
+            return result, (self.primary.name if self.primary else "")
+
+        result = await self._try_provider(self.fallback, prompt, symbol)
+        if result is not None:
+            return result, (self.fallback.name if self.fallback else "")
+
+        LOG.info("LLM 判断不可用，%s 回退 NEUTRAL", symbol)
+        return "NEUTRAL", ""
+
+    async def _judge_earnings_impact_legacy(
+        self,
+        symbol: str,
+        headline: str,
+        summary: str,
+        price_direction: str,
+    ) -> str:
+        """判断财报对股价的方向影响.
+
+        Args:
+            symbol: 股票代码
+            headline: 财报标题
+            summary: 财报摘要
+            price_direction: 跳空方向 "UP" / "DOWN"
+
+        Returns:
+            "POSITIVE" / "NEGATIVE" / "NEUTRAL"
+            任何失败/超时/未配置 → "NEUTRAL"（放行到纯价格信号）
+        """
         if not self.config.enabled or not self.available:
             return "NEUTRAL"
 
