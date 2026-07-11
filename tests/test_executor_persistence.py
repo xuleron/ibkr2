@@ -205,6 +205,7 @@ class TestPositionPersistence:
         st = RuntimeState()
         st.trading_day = "2026-07-08"
         st.day_start_equity = 5000.0
+        st.day_realized_pnl = -150.0
         st.streak = -2
         st.risk_halted = True
         st.positions = {
@@ -217,6 +218,7 @@ class TestPositionPersistence:
         st2.load_positions(path)
         assert st2.trading_day == "2026-07-08"
         assert st2.day_start_equity == 5000.0
+        assert st2.day_realized_pnl == -150.0
         assert st2.streak == -2
         assert st2.risk_halted is True
         p = st2.positions["AAPL"]

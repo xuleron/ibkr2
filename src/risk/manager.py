@@ -88,6 +88,11 @@ class RiskManager:
         if not signals:
             return []
 
+        # R5-P1-1: R2 熔断粘滞到跨日（设计 §5.2）；跨日清零由 _roll_trading_day 负责
+        if state.risk_halted:
+            LOG.warning("R2 熔断仍有效（粘滞），拒绝所有新信号")
+            return []
+
         equity = await self._get_equity(state)
         state.current_equity = equity
         if state.day_start_equity <= 0:
@@ -171,14 +176,6 @@ class RiskManager:
             if sector:
                 sector_counts[sector] = sector_counts.get(sector, 0) + 1
 
-        # R4-P1-1: 持久化恢复的熔断状态不应被空白 day_realized_pnl 覆盖。
-        # 正常运行时 R2 在函数顶部拦截，不可能走到这里时 risk_halted 仍为 True；
-        # 仅崩溃重启后 day_realized_pnl 可能为 0 而 risk_halted=True，此时保留熔断。
-        if state.risk_halted and state.day_realized_pnl >= 0:
-            LOG.warning("R2 熔断仍有效（持久化恢复），拒绝所有新信号")
-            return []
-
-        state.risk_halted = False
         LOG.info("风控门控: 输入=%d 通过=%d 排队=%d equity=%.0f streak_mult=%.2f",
                  len(signals), len(orders), len(state.pending_queue), equity, streak_mult)
         return orders

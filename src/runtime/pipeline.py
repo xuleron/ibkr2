@@ -532,8 +532,8 @@ class TradingPipeline:
         orders = await self.risk.gate(signals, self.state)
         for order in orders:
             await self._open_position(order)
-        # 建仓或排队变动后即时持久化（gate 可能追加 pending_queue，R2-P2-22）
-        if orders or self.state.pending_queue:
+        # 建仓、排队变动或 R2 熔断置位后即时持久化（R5-P1-2）
+        if orders or self.state.pending_queue or self.state.risk_halted:
             self.state.save_positions(self.positions_path)
 
     async def _open_position(self, order):
@@ -636,6 +636,8 @@ class TradingPipeline:
             px = await self._last_close(pos.symbol) or pos.entry_price
             pos.exit_reason = pos.exit_reason or "外部/同步平仓"
             self._settle_closed(pos, px)
+        if vanished:
+            self.state.save_positions(self.positions_path)
 
     async def _last_close(self, symbol: str) -> float | None:
         """取缓存最后收盘价，用于无成交回报时估算结算价."""

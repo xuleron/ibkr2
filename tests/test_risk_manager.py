@@ -109,6 +109,21 @@ class TestR2DailyLoss:
         orders = await _gate(rm, [_sig()], st)
         assert orders == [] and st.risk_halted is True
 
+    # ── R5-P1-1: R2 熔断粘滞 ───
+    async def test_halted_sticky_even_if_pnl_recovers(self):
+        # risk_halted=True 后，即使 PnL 回升到阈值内，也拒绝入场（粘滞到跨日）
+        rm = _rm(max_daily_loss_pct=0.04)
+        st = _state(day_realized_pnl=-100.0, risk_halted=True)  # 亏 2% < 4%，但已熔断
+        orders = await _gate(rm, [_sig()], st)
+        assert orders == [] and st.risk_halted is True  # 仍熔断
+
+    async def test_halted_sticky_when_profitable(self):
+        # R5-P1-1: 熔断后已实现盈利也不解
+        rm = _rm(max_daily_loss_pct=0.04)
+        st = _state(day_realized_pnl=500.0, risk_halted=True)  # 盈利，但已熔断
+        orders = await _gate(rm, [_sig()], st)
+        assert orders == [] and st.risk_halted is True  # 仍熔断
+
 
 # ── R3 持仓上限排队 ─────────────────────────────────────────────────────
 
