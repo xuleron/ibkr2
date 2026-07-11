@@ -141,6 +141,33 @@ class OrderExecutor:
 
     # ── 持仓同步 ──────────────────────────────────────────────────
 
+    async def fetch_ib_positions(self, state) -> list[dict]:
+        """查询 IBKR 账户实际持仓（按 account_id 过滤），供展示/对账.
+
+        Returns:
+            [{"symbol", "qty", "avg_cost"}]；未连接或失败返回 []。
+        """
+        if state.ib is None or not state.connected:
+            return []
+        try:
+            ib_positions = await state.ib.reqPositionsAsync()
+        except Exception as e:
+            LOG.debug("fetch_ib_positions 失败: %s", e)
+            return []
+        out: list[dict] = []
+        for p in ib_positions:
+            qty = int(p.position)
+            if qty == 0:
+                continue
+            if self.account_id and getattr(p, "account", "") != self.account_id:
+                continue
+            out.append({
+                "symbol": p.contract.symbol.upper(),
+                "qty": qty,
+                "avg_cost": float(getattr(p, "avgCost", 0.0) or 0.0),
+            })
+        return out
+
     async def sync_positions(self, state) -> None:
         """从 IBKR 同步实际持仓，校准本地 state.positions 的股数.
 

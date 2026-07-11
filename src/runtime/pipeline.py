@@ -100,7 +100,7 @@ class TradingPipeline:
             await self._ensure_connected()
             from src.notify.summary import build_status_summary
 
-            text = await build_status_summary(self.state, self.risk)
+            text = await build_status_summary(self.state, self.risk, executor=self.executor)
             await notifier.notify_async("🚀 系统启动\n" + text)
         except Exception:
             LOG.debug("启动摘要发送失败", exc_info=True)

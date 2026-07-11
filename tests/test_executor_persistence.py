@@ -102,6 +102,33 @@ class TestMultiAccount:
     def test_account_id_defaults_empty(self):
         assert OrderExecutor(RiskConfig()).account_id == ""
 
+    async def test_fetch_ib_positions_filters_and_maps(self):
+        # 查真实持仓：按账号过滤 + 提取 symbol/qty/avg_cost，过滤 0 仓
+        ex = OrderExecutor(RiskConfig(), account_id="U222")
+
+        class _P:
+            def __init__(self, sym, qty, account, avg):
+                self.contract = type("C", (), {"symbol": sym})()
+                self.position = qty
+                self.account = account
+                self.avgCost = avg
+
+        class _IB:
+            async def reqPositionsAsync(self):
+                return [
+                    _P("AAPL", 10, "U111", 150.0),  # 别的账号
+                    _P("MSFT", 5, "U222", 200.0),   # 目标账号
+                    _P("ZERO", 0, "U222", 0.0),     # 0 仓过滤
+                ]
+
+        st = RuntimeState(ib=_IB(), connected=True)
+        rows = await ex.fetch_ib_positions(st)
+        assert rows == [{"symbol": "MSFT", "qty": 5, "avg_cost": 200.0}]
+
+    async def test_fetch_ib_positions_no_connection(self):
+        ex = OrderExecutor(RiskConfig())
+        assert await ex.fetch_ib_positions(RuntimeState(ib=None, connected=False)) == []
+
 
 # ── 持仓 / 状态持久化 ───────────────────────────────────────────────────
 

@@ -33,12 +33,13 @@ def _calendar_line(et) -> str:
     return f"交易日（美东{name}，常规时段外）"
 
 
-async def build_status_summary(state, risk, *, connected: bool | None = None) -> str:
+async def build_status_summary(state, risk, *, executor=None, connected: bool | None = None) -> str:
     """构造多行状态摘要文本（中文）.
 
     Args:
         state: RuntimeState
         risk: RiskManager（用于取净值 / PDT）
+        executor: OrderExecutor（可选，用于查 IBKR 账户实际持仓）
         connected: 覆盖连接状态显示；None 时用 state.connected
     """
     lines: list[str] = []
@@ -73,10 +74,23 @@ async def build_status_summary(state, risk, *, connected: bool | None = None) ->
     lines.append(f"  当日起始: {_money(state.day_start_equity) if state.day_start_equity else '—'}")
     lines.append(f"  今日盈亏: {_money(day_pnl)}")
 
-    # ── 持仓 ──
+    # ── 账户实际持仓（来自 IBKR，含手动/历史仓）──
+    if executor is not None:
+        try:
+            ib_pos = await executor.fetch_ib_positions(state)
+        except Exception:
+            ib_pos = []
+        lines.append("")
+        lines.append(f"🏦 账户实际持仓（{len(ib_pos)} 个）：")
+        for r in sorted(ib_pos, key=lambda x: x["symbol"])[:20]:
+            lines.append(f"  • {r['symbol']} {r['qty']}股 @成本{r['avg_cost']:.2f}")
+        if not ib_pos:
+            lines.append("  （无 / 未连接）")
+
+    # ── 系统管理持仓（本策略建仓，带止损/策略元数据）──
     positions = getattr(state, "positions", {}) or {}
     lines.append("")
-    lines.append(f"💼 持仓（{len(positions)} 个）：")
+    lines.append(f"💼 系统管理持仓（{len(positions)} 个）：")
     for sym in sorted(positions)[:20]:
         p = positions[sym]
         lines.append(f"  • {sym} [{p.strategy}] {p.shares}股 @{p.entry_price:.2f} 止损{p.stop_price:.2f}")

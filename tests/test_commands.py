@@ -45,12 +45,23 @@ class TestSummary:
     async def test_contains_key_fields(self):
         st = _state(positions={"AAPL": Position("AAPL", "TF", 14, 100.0, 93.0, "2026-07-08")})
         text = await build_status_summary(st, _risk())
-        assert "账户" in text and "持仓（1 个）" in text and "AAPL" in text
+        assert "账户" in text and "系统管理持仓（1 个）" in text and "AAPL" in text
         assert "净值: $5,000.00" in text
 
     async def test_no_positions(self):
         text = await build_status_summary(_state(), _risk())
-        assert "持仓（0 个）" in text
+        assert "系统管理持仓（0 个）" in text
+
+    async def test_ib_actual_positions_shown(self):
+        # 传 executor 时应展示 IBKR 账户实际持仓（含手动/历史仓）
+        class _Ex:
+            async def fetch_ib_positions(self, state):
+                return [{"symbol": "TSLA", "qty": 50, "avg_cost": 240.5}]
+
+        st = _state()  # 系统管理持仓为空
+        text = await build_status_summary(st, _risk(), executor=_Ex())
+        assert "账户实际持仓（1 个）" in text and "TSLA 50股" in text
+        assert "系统管理持仓（0 个）" in text  # 两者分开展示
 
     async def test_flags_shown(self):
         st = _state(paused=True, risk_halted=True)

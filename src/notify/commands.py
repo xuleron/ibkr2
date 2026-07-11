@@ -65,7 +65,7 @@ class CommandListener:
         cmd = text.strip().split()[0].lower().split("@")[0] if text.strip() else ""
 
         if cmd in ("/status", "/positions"):
-            return await build_status_summary(self.state, self.risk)
+            return await build_status_summary(self.state, self.risk, executor=self.executor)
         if cmd == "/help":
             return _HELP
         if cmd == "/pause":
