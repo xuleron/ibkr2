@@ -71,43 +71,38 @@ def rvol(df: pd.DataFrame, period: int = 20) -> float:
     return float(volume.iloc[-1] / avg_volume)
 
 
+def _rs_single(symbol_close: pd.Series, spy_close: pd.Series, lookback_days: int) -> float:
+    """单时间窗 RS 百分位评分."""
+    if len(symbol_close) < lookback_days or len(spy_close) < lookback_days:
+        return 50.0
+    common_dates = symbol_close.index.intersection(spy_close.index)
+    if len(common_dates) < lookback_days:
+        return 50.0
+    sym = symbol_close.loc[common_dates].iloc[-lookback_days:]
+    spy = spy_close.loc[common_dates].iloc[-lookback_days:]
+    rs_ratio = sym / spy
+    latest_ratio = rs_ratio.iloc[-1]
+    percentile = (rs_ratio < latest_ratio).sum() / len(rs_ratio) * 100
+    return float(percentile)
+
+
 def rs_score(
     symbol_close: pd.Series,
     spy_close: pd.Series,
     lookback_days: int = 252,
 ) -> float:
-    """相对强度评分 (Relative Strength / Mansfield RS).
+    """多时间框架加权相对强度评分 (FIX-12).
 
-    计算: (symbol_price / spy_price) 在 lookback 期间的 percentile rank.
-    返回 0-100 的百分位分数。
-
-    Args:
-        symbol_close: 股票收盘价序列
-        spy_close: SPY 收盘价序列 (需对齐日期)
-        lookback_days: 回看天数
+    三分窗：252d×0.2 + 126d×0.3 + 63d×0.5
+    滚动窗口使板块轮动时 RS 在 2-6 周而不是 2-3 月内反映变化。
 
     Returns:
         RS 百分位评分 (0-100)，数据不足时返回 50.0
     """
-    if len(symbol_close) < lookback_days or len(spy_close) < lookback_days:
-        return 50.0
-
-    # 对齐日期
-    common_dates = symbol_close.index.intersection(spy_close.index)
-    if len(common_dates) < lookback_days:
-        return 50.0
-
-    sym = symbol_close.loc[common_dates].iloc[-lookback_days:]
-    spy = spy_close.loc[common_dates].iloc[-lookback_days:]
-
-    # Mansfield RS: 相对价格比率
-    rs_ratio = sym / spy
-
-    # 比较最近值与整个回看期
-    latest_ratio = rs_ratio.iloc[-1]
-    percentile = (rs_ratio < latest_ratio).sum() / len(rs_ratio) * 100
-
-    return float(percentile)
+    rs_long = _rs_single(symbol_close, spy_close, 252)
+    rs_med = _rs_single(symbol_close, spy_close, 126)
+    rs_short = _rs_single(symbol_close, spy_close, 63)
+    return rs_long * 0.2 + rs_med * 0.3 + rs_short * 0.5
 
 
 def compute_all_indicators(

@@ -95,14 +95,15 @@ class TestEventEntry:
         snap = MarketSnapshot("AAPL", prev_close=100.0, today_open=100.5, current_price=100.6)
         assert await ed.evaluate({"AAPL": snap}, set(), ["AAPL"]) == []
 
-    async def test_llm_negative_blocks_up_gap(self, tmp_path):
+    async def test_llm_negative_no_longer_blocks(self, tmp_path):
+        # FIX-10: LLM 门控移除后，NEGATIVE 不影响纯价格入场
         df = make_ohlcv(np.linspace(80, 120, 60))
         ed = _ed(FakeCache(default=df), StubLLM("NEGATIVE"), _stats(tmp_path))
         snap = MarketSnapshot("AAPL", prev_close=100.0, today_open=102.0, current_price=103.0)
-        assert await ed.evaluate({"AAPL": snap}, set(), ["AAPL"]) == []
+        sigs = await ed.evaluate({"AAPL": snap}, set(), ["AAPL"])
+        assert len(sigs) == 1
 
     async def test_llm_neutral_passes(self, tmp_path):
-        # NEUTRAL 放行（回退纯价格信号）
         df = make_ohlcv(np.linspace(80, 120, 60))
         ed = _ed(FakeCache(default=df), StubLLM("NEUTRAL"), _stats(tmp_path))
         snap = MarketSnapshot("AAPL", prev_close=100.0, today_open=102.0, current_price=103.0)

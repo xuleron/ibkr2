@@ -264,9 +264,9 @@ class TrendFollowingScreener:
     def _check_condition_a(
         self, df: pd.DataFrame, indicators: dict
     ) -> ConditionResult:
-        """条件 A: 突破 20 日高点 + 量能确认.
+        """条件 A: 突破 20 日高点 + 收盘确认 + 量能确认.
 
-        - 今日最高价 == 过去 20 日最高价
+        - 收盘价站上 20 日最高（防盘中假突破，FIX-11）
         - RVOL ≥ 1.2
         - 优先门槛: 60 分
         """
@@ -277,13 +277,13 @@ class TrendFollowingScreener:
             return ConditionResult(name="A", score=params.cond_a_score, passed=False)
 
         highs = df["high"].iloc[-lookback:]
-        today_high = highs.iloc[-1]
         max_20d_high = highs.max()
+        today_close = df["close"].iloc[-1]
 
         rvol_val = indicators.get("rvol", 0)
 
         passed = (
-            today_high >= max_20d_high * 0.999  # 容差
+            today_close >= max_20d_high * 0.999  # 收盘站上 20 日高点（容差）
             and rvol_val >= params.cond_a_rvol_min
         )
 
@@ -292,10 +292,11 @@ class TrendFollowingScreener:
     def _check_condition_b(
         self, df: pd.DataFrame, indicators: dict
     ) -> ConditionResult:
-        """条件 B: SMA50 趋势向上 + 价格在 SMA50 之上.
+        """条件 B: SMA50 趋势向上 + 价格在 SMA50/SMA20 之上.
 
         - SMA50 3 日线性回归斜率 > 0
         - Close > SMA50
+        - Close > SMA20（新增 FIX-13，确保短期趋势也向上）
         - 优先门槛: 40 分
         """
         if len(df) < 55:
@@ -310,7 +311,14 @@ class TrendFollowingScreener:
         close_latest = close.iloc[-1]
         slope_val = indicators.get("sma50_slope", 0.0)
 
-        passed = slope_val > 0 and close_latest > sma50_latest
+        # FIX-13: Close > SMA20 确保短期趋势向上
+        sma20_series = indicators.get("sma20")
+        sma20_check = True
+        if sma20_series is not None and not sma20_series.dropna().empty:
+            sma20_latest = sma20_series.dropna().iloc[-1]
+            sma20_check = close_latest > sma20_latest
+
+        passed = slope_val > 0 and close_latest > sma50_latest and sma20_check
 
         return ConditionResult(name="B", score=self.params.cond_b_score, passed=bool(passed))
 

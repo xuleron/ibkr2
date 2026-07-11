@@ -63,9 +63,14 @@ class TestEvaluateSingle:
 
 class TestConditionA:
     def test_breakout_with_volume_passes(self):
-        closes = np.linspace(100, 200, 60)
-        vols = np.array([1_000_000.0] * 59 + [2_000_000.0])
-        df = make_ohlcv(closes, volume=vols)
+        # FIX-11: 收盘确认——今日收盘 210 站上前期高点的 20 日最高 209 (从 200*1.01 回落)
+        closes = np.linspace(100, 200, 50)  # 先涨到 200
+        closes = np.concatenate([closes, [180.0, 190.0, 200.0, 205.0, 210.0]])  # 回踩再创新高
+        highs = closes * 1.01
+        highs[-1] = 208.0  # 今日高开低走但收盘很高
+        df = make_ohlcv(closes, volume=1_000_000.0)
+        df["high"] = highs
+        df.loc[df.index[-1], "volume"] = 2_000_000.0
         sc = _screener(FakeCache(), cond_a_rvol_min=1.2)
         from src.screener.indicators import compute_all_indicators
 

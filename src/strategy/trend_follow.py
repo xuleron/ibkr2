@@ -92,7 +92,19 @@ class TrendFollowStrategy(Strategy):
             entry = lp if (lp and lp > 0) else cand.last_price
             if entry <= 0:
                 continue
-            stop = round(entry * (1.0 - self.params.stop_loss_pct), 2)
+            # FIX-09: ATR 自适应止损 — max(固定%, 2×ATR/price)
+            stop_loss_pct = self.params.stop_loss_pct
+            try:
+                df = await self.cache.get_bars(sym, lookback_days=90)
+                if df is not None and len(df) > 20:
+                    ind = compute_all_indicators(df, None)
+                    atr14 = ind.get("atr14")
+                    if atr14 is not None and not atr14.dropna().empty:
+                        atr_val = float(atr14.dropna().iloc[-1])
+                        stop_loss_pct = max(stop_loss_pct, atr_val / entry * 2.0)
+            except Exception:
+                pass  # 数据不足回退固定止损
+            stop = round(entry * (1.0 - stop_loss_pct), 2)
             signals.append(
                 EntrySignal(
                     symbol=sym,
@@ -228,12 +240,16 @@ class TrendFollowStrategy(Strategy):
 
     @staticmethod
     def _n_days_below(close: pd.Series, sma: pd.Series, n: int) -> bool:
-        """最近 n 日收盘价是否全部低于 SMA."""
+        """最近 n 日收盘价是否全部低于 SMA，且累计偏离 ≥1%（FIX-14）."""
         aligned = pd.concat([close, sma], axis=1).dropna()
         if len(aligned) < n:
             return False
         tail = aligned.iloc[-n:]
-        return bool((tail.iloc[:, 0] < tail.iloc[:, 1]).all())
+        below = (tail.iloc[:, 0] < tail.iloc[:, 1]).all()
+        if not below:
+            return False
+        deviation_sum = ((tail.iloc[:, 1] - tail.iloc[:, 0]) / tail.iloc[:, 1]).sum()
+        return deviation_sum >= 0.01
 
     @staticmethod
     def _death_cross(sma50_series, sma200_series) -> bool:
