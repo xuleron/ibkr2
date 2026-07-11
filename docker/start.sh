@@ -64,7 +64,8 @@ fi
 # ── 映射 IBKR_* 到 IBC 期望的环境变量 ─────────────────────────────────────
 export TWS_USERID="${IBKR_USER}"
 export TWS_PASSWORD="${IBKR_PASS}"
-export TRADING_MODE="${TRADING_MODE:-paper}"
+# 兼容别名：IBKR_MODE 等价 TRADING_MODE（旧项目 .env 习惯）
+export TRADING_MODE="${TRADING_MODE:-${IBKR_MODE:-paper}}"
 export TWS_TOTP_SECRET="${TWS_TOTP_SECRET:-}"
 # 常见误操作：激活码粘贴了两遍 → TOTP 永远错误（incorrect security code）
 if [ -n "${TWS_TOTP_SECRET}" ]; then

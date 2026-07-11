@@ -29,11 +29,12 @@ services:
     env_file:
       - ../.env
     environment:
-      # 应用连接同容器内 Gateway（loopback）
-      IBKR_HOST: "127.0.0.1"
+      # 均支持 .env 覆盖（${VAR:-默认}）；不写则用默认值。
+      # IBKR_HOST/DISPLAY 是合并容器内固定 loopback，一般无需改。
+      IBKR_HOST: ${IBKR_HOST:-127.0.0.1}
       IBKR_PORT: ${IBKR_PORT:-4002}     # paper=4002 / live=4001
-      DISPLAY: ":1"
-      TZ: America/New_York
+      DISPLAY: ${DISPLAY:-:1}
+      TZ: ${TZ:-America/New_York}
       # IB Gateway 冗长日志写文件，避免 docker logs 刷屏
       IB_GATEWAY_LOG_TO_FILE: ${IB_GATEWAY_LOG_TO_FILE:-1}
 

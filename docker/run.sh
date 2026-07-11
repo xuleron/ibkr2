@@ -14,8 +14,19 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 COMPOSE_FILE="$SCRIPT_DIR/docker-compose.yml"
+ENV_FILE="$PROJECT_ROOT/.env"
 IMAGE_NAME="ibkr2-trader:local"
 SERVICE_NAME="trader"
+
+# 统一 compose 调用：显式 --env-file 让 ${VAR} 插值与 env_file 指向同一个 .env
+# （否则 compose 以 docker-compose.yml 所在目录找 .env，导致 environment 段插值读不到项目根 .env）
+dc() {
+    if [ -f "$ENV_FILE" ]; then
+        docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
+    else
+        docker compose -f "$COMPOSE_FILE" "$@"
+    fi
+}
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -55,7 +66,7 @@ show_help() {
 do_build() {
     echo -e "${BLUE}[build] 构建镜像（有缓存）...${NC}"
     _check_compose
-    docker compose -f "$COMPOSE_FILE" build
+    dc build
     echo -e "${GREEN}[build] 完成。${NC}"
 }
 
@@ -64,7 +75,7 @@ do_china() {
     _check_compose
     export APT_MIRROR=http://mirrors.aliyun.com/ubuntu
     export PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
-    docker compose -f "$COMPOSE_FILE" build --no-cache --pull
+    dc build --no-cache --pull
     echo -e "${GREEN}[china] 完成。${NC}"
 }
 
@@ -73,16 +84,16 @@ do_reset() {
     _check_compose
 
     echo "  → 停止并移除容器、卷..."
-    docker compose -f "$COMPOSE_FILE" down --remove-orphans --volumes
+    dc down --remove-orphans --volumes
 
     echo "  → 删除本地镜像 ${IMAGE_NAME}（若存在）..."
     docker rmi -f "$IMAGE_NAME" 2>/dev/null || true
 
     echo "  → --no-cache 重建（拉取最新底镜像）..."
-    docker compose -f "$COMPOSE_FILE" build --no-cache --pull
+    dc build --no-cache --pull
 
     echo "  → 创建并启动容器（后台）..."
-    docker compose -f "$COMPOSE_FILE" up -d
+    dc up -d
 
     echo -e "${GREEN}[reset] 完成。查看日志：$(basename "$0") logs${NC}"
 }
@@ -90,29 +101,29 @@ do_reset() {
 do_start() {
     echo -e "${BLUE}[start] 启动容器...${NC}"
     _check_compose
-    docker compose -f "$COMPOSE_FILE" up -d
+    dc up -d
     echo -e "${GREEN}[start] 容器已在后台运行。查看日志：$(basename "$0") logs${NC}"
 }
 
 do_stop() {
     echo -e "${BLUE}[stop] 停止并移除容器...${NC}"
     _check_compose
-    docker compose -f "$COMPOSE_FILE" down
+    dc down
     echo -e "${GREEN}[stop] 完成。${NC}"
 }
 
 do_restart() {
     echo -e "${YELLOW}[restart] 重启容器...${NC}"
     _check_compose
-    docker compose -f "$COMPOSE_FILE" down
-    docker compose -f "$COMPOSE_FILE" up -d
+    dc down
+    dc up -d
     echo -e "${GREEN}[restart] 完成。查看日志：$(basename "$0") logs${NC}"
 }
 
 do_logs() {
     _check_compose
     echo -e "${BLUE}[logs] 跟踪 ${SERVICE_NAME} 日志（Ctrl+C 退出）...${NC}"
-    docker compose -f "$COMPOSE_FILE" logs -f "$SERVICE_NAME"
+    dc logs -f "$SERVICE_NAME"
 }
 
 case "${1:-}" in
