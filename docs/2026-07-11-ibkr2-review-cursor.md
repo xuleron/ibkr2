@@ -2,7 +2,9 @@
 
 > 审查日期：2026-07-11  
 > 对照文档：`docs/superpowers/specs/2026-07-11-ibkr2-trend-event-design.md`  
-> 测试状态：136 passed（单元测试全绿，但不覆盖若干关键集成缺陷）
+> 测试状态：136 passed（单元测试全绿，但不覆盖若干关键集成缺陷）  
+>
+> **后续复核**：修复后第二轮审查见 [`docs/2026-07-11-ibkr2-review-round2.md`](2026-07-11-ibkr2-review-round2.md)（含新 P0「幽灵平仓」等；**以 round2 为当前问题清单权威来源**）。
 
 ---
 

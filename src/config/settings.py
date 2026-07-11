@@ -89,6 +89,12 @@ class RiskConfig(BaseModel):
     # PDT 仅对净值低于此额度的账户生效 (美元)
     pdt_min_equity: float = Field(gt=0, default=25000.0)
 
+    # 持仓接管：启动/盘前把账户里系统未管理的常规持仓（非排除名单）
+    # 纳入系统管理（按当前价 -7% 止损），ETF 等排除名单标的不接管。
+    adopt_untracked_positions: bool = True
+    # 接管止损比例（当前价 × (1 - 此值)）
+    adopt_stop_loss_pct: float = Field(gt=0, le=0.5, default=0.07)
+
 
 class LLMConfig(BaseModel):
     """LLM 财报判断配置 (api_key 走环境变量)."""

@@ -45,6 +45,8 @@ risk:
   slippage_pct: 0.002            # 成交滑点模拟 0.2%
   pdt_enabled: true              # PDT 限制开关；法规已取消，IBKR 放开后设 false 即可跳过
   pdt_min_equity: 25000.0        # PDT 仅对净值低于此额度的账户生效
+  adopt_untracked_positions: true # 接管账户里系统未管理的常规持仓（ETF 排除名单不接管）
+  adopt_stop_loss_pct: 0.07      # 接管止损：当前价 -7%
 
 llm:
   enabled: true

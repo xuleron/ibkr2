@@ -105,6 +105,61 @@ class TradingPipeline:
         except Exception:
             LOG.debug("启动摘要发送失败", exc_info=True)
 
+    async def _adopt_untracked_positions(self) -> None:
+        """接管账户里系统未管理的常规持仓.
+
+        - 排除名单标的（ETF 定投）跳过
+        - 系统已管理的标的跳过（不覆盖已有止损/策略元数据）
+        - 其余常规仓纳入系统管理，strategy="ADOPTED"，止损 = 当前价 ×(1-adopt_stop_loss_pct)
+        未连接时 fetch_ib_positions 返回 []，不接管。
+        """
+        if not self.settings.risk.adopt_untracked_positions:
+            return
+        await self._ensure_connected()
+        try:
+            ib_pos = await self.executor.fetch_ib_positions(self.state)
+        except Exception:
+            LOG.debug("接管持仓: 查询 IBKR 持仓失败", exc_info=True)
+            return
+        if not ib_pos:
+            return
+
+        symbols = [r["symbol"] for r in ib_pos]
+        live_prices = await self._get_live_prices(symbols)
+        stop_pct = self.settings.risk.adopt_stop_loss_pct
+        today = now_et().strftime("%Y-%m-%d")
+        adopted = 0
+
+        for r in ib_pos:
+            sym = r["symbol"]
+            if sym in self.state.excluded_symbols:
+                continue  # ETF 定投，不接管
+            if sym in self.state.positions:
+                continue  # 系统已管理，不覆盖
+            current = live_prices.get(sym) or r["avg_cost"]
+            if not current or current <= 0:
+                continue
+            stop = round(current * (1.0 - stop_pct), 2)
+            self.state.positions[sym] = Position(
+                symbol=sym,
+                strategy="ADOPTED",
+                shares=r["qty"],
+                entry_price=r["avg_cost"],
+                stop_price=stop,
+                entry_date=today,
+                high_water_mark=current,
+                r_unit=round(current - stop, 2),
+                meta={"adopted": True, "adopt_price": current},
+            )
+            adopted += 1
+            LOG.info("接管持仓 %s x%d 成本%.2f 现价%.2f 止损%.2f", sym, r["qty"], r["avg_cost"], current, stop)
+            self._notify("system", f"🔵 接管持仓 {sym} x{r['qty']} 现价{current:.2f} 止损{stop:.2f}")
+
+        if adopted:
+            self.state.save_positions(self.positions_path)
+            LOG.info("接管完成: 新纳入 %d 个持仓", adopted)
+
+
     # ── 主循环 ─────────────────────────────────────────────────────
 
     async def run_forever(self) -> None:
@@ -117,6 +172,8 @@ class TradingPipeline:
 
         LOG.info("管线启动，进入主循环")
         await self._notify_startup()
+        # 接管账户里系统未管理的常规持仓（_notify_startup 已尝试连接）
+        await self._adopt_untracked_positions()
         while not self._stop.is_set():
             phase = market_phase()
             self.state.market_phase = phase
@@ -236,6 +293,9 @@ class TradingPipeline:
             LOG.info("PRE_MARKET 完成")
         else:
             LOG.warning("PRE_MARKET 扫描失败，未标记完成，将在下一轮重试")
+
+        # 盘前对齐账户：接管新出现的未管理持仓
+        await self._adopt_untracked_positions()
         LOG.info("=" * 50)
 
     async def _refresh_market_data(self, symbols: list[str]) -> None:
@@ -419,8 +479,10 @@ class TradingPipeline:
                 continue
 
             ok = await self.executor.submit_exit(pos, d.reason, self.state, exit_shares=d.exit_shares)
-            if not ok and self.state.connected:
-                continue  # 平仓失败，下轮重试
+            if not ok:
+                # 未确认成交（断连/dry-run/超时）→ 不改本地持仓，下轮重试
+                # （原 `and self.state.connected` 会在断连时误清本地仓 = 幽灵平仓 R2-P0-1）
+                continue
 
             if d.kind == "PARTIAL":
                 pos.shares -= d.exit_shares

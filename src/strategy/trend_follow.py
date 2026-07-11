@@ -116,14 +116,15 @@ class TrendFollowStrategy(Strategy):
         """检查所有 TF 持仓的退出条件.
 
         Args:
-            positions: 全部持仓（本方法只处理 strategy == "TF" 的）
+            positions: 全部持仓（处理 strategy == "TF" 及接管仓 "ADOPTED"）
             live_prices: {symbol: 最新价}，无则用缓存最后收盘价
         """
         decisions: list[ExitDecision] = []
         live_prices = live_prices or {}
 
         for sym, pos in positions.items():
-            if pos.strategy != self.name:
+            # 接管仓（ADOPTED）也用 TF 的技术退出规则管理（止损/死叉/移动止损）
+            if pos.strategy not in (self.name, "ADOPTED"):
                 continue
             try:
                 decision = await self._check_one(pos, live_prices.get(sym))
