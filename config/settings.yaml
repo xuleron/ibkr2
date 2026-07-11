@@ -66,4 +66,5 @@ notify:
   notify_trades: true            # 建仓/平仓通知
   notify_risk: true              # 熔断/减半通知
   notify_system: true            # 启动/断连/退出通知
+  commands_enabled: true         # Telegram 命令交互 (/status /pause /flatten 等)
 

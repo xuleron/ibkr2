@@ -32,6 +32,7 @@ from src.data.cache import DailyBarCache
 from src.data.ibkr_data import IBKRConnectionManager
 from src.llm.client import LLMClient
 from src.notify import Notifier
+from src.notify.commands import CommandListener
 from src.order.executor import OrderExecutor
 from src.risk.manager import RiskManager
 from src.runtime.pipeline import TradingPipeline
@@ -102,10 +103,15 @@ async def _run() -> None:
         notifier=notifier,
     )
 
-    # ── 5. 信号处理 ─────────────────────────────────────────────────
+    # ── 5. 命令监听器（Telegram）─────────────────────────────────────
+    listener = CommandListener(state, risk, executor, settings.notify)
+    listener_stop = asyncio.Event()
+
+    # ── 6. 信号处理 ─────────────────────────────────────────────────
     def _sig_handler(*_: object) -> None:
         LOG.info("收到退出信号...")
         pipeline.request_stop()
+        listener_stop.set()
 
     loop = asyncio.get_running_loop()
     try:
@@ -114,10 +120,14 @@ async def _run() -> None:
     except NotImplementedError:
         pass
 
-    # ── 6. 运行 ─────────────────────────────────────────────────────
+    # ── 7. 运行（管线 + 命令监听器并发）──────────────────────────────
     try:
-        await pipeline.run_forever()
+        await asyncio.gather(
+            pipeline.run_forever(),
+            listener.run(listener_stop),
+        )
     finally:
+        listener_stop.set()
         LOG.info("正在退出，持久化状态...")
         state.save_positions(ROOT / "data" / "positions.json")
         if conn_mgr.is_connected:

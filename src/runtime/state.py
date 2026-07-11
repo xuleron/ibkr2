@@ -57,6 +57,7 @@ class RuntimeState:
     vix: float = 0.0  # 最新 VIX
     vix_halved: bool = False  # R4 是否已因高 VIX 执行过减半（滞后恢复用）
     risk_halted: bool = False  # R2 熔断标记
+    paused: bool = False  # 手动暂停开新仓（/pause 命令；退出与风控照常，不持久化）
     no_retry_today: set[str] = field(default_factory=set)  # 当日下单失败不再重试的标的
     trading_day: str = ""  # 当前交易日 YYYY-MM-DD，跨日重置
 

@@ -91,6 +91,20 @@ class TradingPipeline:
         if allow:
             notifier.notify(text)
 
+    async def _notify_startup(self) -> None:
+        """启动时发送丰富摘要（先尝试连接以取到净值）."""
+        notifier = getattr(self, "notifier", None)
+        if notifier is None or not self.settings.notify.notify_system:
+            return
+        try:
+            await self._ensure_connected()
+            from src.notify.summary import build_status_summary
+
+            text = await build_status_summary(self.state, self.risk)
+            await notifier.notify_async("🚀 系统启动\n" + text)
+        except Exception:
+            LOG.debug("启动摘要发送失败", exc_info=True)
+
     # ── 主循环 ─────────────────────────────────────────────────────
 
     async def run_forever(self) -> None:
@@ -102,7 +116,7 @@ class TradingPipeline:
             self.state.candidate_pool = loaded
 
         LOG.info("管线启动，进入主循环")
-        self._notify("system", f"🚀 系统启动 | 模式={self.settings.connection.mode} | 持仓恢复={len(self.state.positions)}")
+        await self._notify_startup()
         while not self._stop.is_set():
             phase = market_phase()
             self.state.market_phase = phase
@@ -346,6 +360,10 @@ class TradingPipeline:
     # ── 入场评估与执行 ─────────────────────────────────────────────
 
     async def _evaluate_and_execute(self, live_prices: dict[str, float], allow_ed: bool) -> None:
+        # 手动暂停：只跳过开新仓，退出/风控仍在各自 cycle 照常运行
+        if self.state.paused:
+            LOG.info("已暂停（/pause），跳过开新仓")
+            return
         held = set(self.state.positions.keys()) | {s.symbol for s in self.state.pending_queue}
 
         signals = []

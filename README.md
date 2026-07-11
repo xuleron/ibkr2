@@ -115,6 +115,21 @@ ibkr2/
 - R7: 连续亏损降仓
 - R8: 周五收盘前不开新仓
 
+## Telegram 通知与命令
+
+配置 `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` 后启用：
+
+**事件推送**：启动摘要（账户净值/持仓/PDT/风控状态）、建仓/平仓/减仓、熔断/减半、断连重连。
+
+**命令**（仅接受来自 `TELEGRAM_CHAT_ID` 的消息）：
+- `/status`、`/positions` — 账户 + 持仓 + 风控摘要
+- `/pause`、`/resume` — 暂停/恢复开新仓（退出与风控照常运行）
+- `/flatten` — 市价平掉所有持仓
+- `/close SYMBOL` — 平掉单只持仓
+- `/help` — 命令列表
+
+安全：不提供主动下单命令；未配置 `TELEGRAM_CHAT_ID` 时命令监听拒绝启动。
+
 ## License
 
 Private

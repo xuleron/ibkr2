@@ -120,6 +120,8 @@ class NotifyConfig(BaseModel):
     notify_trades: bool = True     # 建仓/平仓
     notify_risk: bool = True       # 熔断/减半/拒单
     notify_system: bool = True     # 启动/断连/退出
+    # Telegram 命令交互（token/chat_id 走环境变量）
+    commands_enabled: bool = True
 
 
 class Settings(BaseModel):
