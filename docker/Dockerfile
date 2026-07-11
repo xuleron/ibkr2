@@ -50,14 +50,19 @@ RUN _zulu="/usr/local/i4j_jres/Oda-jK0QgTEmVssfllLP/17.0.16.0.101-zulu" && \
     if [ ! -s "${_zulu}/bin/java" ] 2>/dev/null || [ "$(stat -c%s "${_zulu}/bin/java" 2>/dev/null || echo 0)" -lt 1000 ]; then \
       rm -rf "${_zulu}" && \
       mkdir -p /usr/local/i4j_jres/Oda-jK0QgTEmVssfllLP && \
-      ln -s /usr/lib/jvm/java-17-openjdk-amd64 "${_zulu}"; \
+      ln -s /usr/lib/jvm/java-17-openjdk-amd64 "${_zulu}" && \
+      touch /opt/.zulu_replaced; \
     fi
 
 # OpenJDK 17 无 JavaFX；Gateway 需 javafx.embed.swing.JFXPanel（Gluon JavaFX SDK）
 COPY docker/install-javafx.sh docker/patch-ibcstart-javafx.py /tmp/javafx/
 RUN sed -i 's/\r$//' /tmp/javafx/* && chmod +x /tmp/javafx/install-javafx.sh && \
-    /tmp/javafx/install-javafx.sh && \
-    python3 /tmp/javafx/patch-ibcstart-javafx.py /home/ibgateway/ibc/scripts/ibcstart.sh
+    if [ -f /opt/.zulu_replaced ]; then \
+      /tmp/javafx/install-javafx.sh && \
+      python3 /tmp/javafx/patch-ibcstart-javafx.py /home/ibgateway/ibc/scripts/ibcstart.sh; \
+    else \
+      echo "Zulu JDK OK, skip JavaFX patch"; \
+    fi
 
 WORKDIR /app
 
