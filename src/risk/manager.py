@@ -120,10 +120,6 @@ class RiskManager:
             LOG.info("R8: 处于禁开新仓时间窗，拒绝所有新信号")
             return []
 
-        # PDT: 日内交易次数不足时拒绝所有新信号（唯一入口）
-        if not await self.pdt_allows_entry(state):
-            LOG.warning("PDT: 剩余日内交易次数不足，拒绝所有新信号")
-            return []
 
         # R7: 连亏降仓乘数
         streak_mult = self._streak_multiplier(state)
@@ -311,41 +307,7 @@ class RiskManager:
         parts = hhmm.split(":")
         return time(int(parts[0]), int(parts[1]) if len(parts) > 1 else 0)
 
-    # ── PDT (Pattern Day Trader) ───────────────────────────────────
-
-    async def pdt_allows_entry(self, state) -> bool:
-        """唯一的 PDT 检查入口 —— 所有 PDT 判断都走此方法.
-
-        返回 True 表示 PDT 规则允许开新仓。
-
-        背景：法规上 PDT 限制已取消，IBKR 升级中很快也会取消。
-        届时把 config 的 risk.pdt_enabled 设为 false 即可整体跳过；
-        若 IBKR 彻底取消，可直接让本方法恒定 return True。
-        **不要在别处散落 PDT 逻辑**，只维护此方法。
-
-        当前实现：
-        - 开关关闭 → 直接放行
-        - 账户净值 ≥ pdt_min_equity（默认 $25k）→ 不受 PDT 约束，放行
-        - 否则读取 IBKR 的 DayTradesRemaining，≤ 0 则拒绝
-        - 无法获取（未连接/paper/异常）→ 放行（不因数据缺失误伤）
-
-        同日退出门控由 X-P1（submit_exit 检查 DTR，今日入场仓 DTR=0 时
-        延迟退出）兜底，入场侧不需要预扣。
-        """
-        if not self.risk.pdt_enabled:
-            return True
-
-        # 高净值账户不受 PDT 限制
-        equity = state.current_equity or await self._get_equity(state)
-        if equity >= self.risk.pdt_min_equity:
-            return True
-
-        remaining = await self._day_trades_remaining(state)
-        if remaining is None:
-            # 拿不到官方数据时不拦截（避免误伤），仅告警
-            LOG.debug("PDT: 无法获取 DayTradesRemaining，默认放行")
-            return True
-        return remaining > 0
+    # ── PDT 辅助（出口在 executor.py X-P1，入口不检查 DTR） ─────────
 
     async def _day_trades_remaining(self, state) -> int | None:
         """从 IBKR accountSummary 读取剩余日内交易次数.

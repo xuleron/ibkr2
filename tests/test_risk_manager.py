@@ -277,54 +277,6 @@ class TestR8TimeCutoff:
 # ── PDT 开关 ────────────────────────────────────────────────────────────
 
 
-class TestPDT:
-    async def test_disabled_always_allows(self):
-        rm = _rm(pdt_enabled=False)
-        st = _state(current_equity=3000.0)  # 低净值
-        assert await rm.pdt_allows_entry(st) is True
-
-    async def test_high_equity_exempt(self):
-        rm = _rm(pdt_enabled=True, pdt_min_equity=25000.0)
-        st = _state(current_equity=30000.0)
-        assert await rm.pdt_allows_entry(st) is True
-
-    async def test_no_ibkr_data_allows(self):
-        # 低净值 + 无连接 → 拿不到 DTR → 放行不误伤
-        rm = _rm(pdt_enabled=True)
-        st = _state(current_equity=3000.0)
-        assert await rm.pdt_allows_entry(st) is True
-
-    async def test_zero_day_trades_rejects(self):
-        rm = _rm(pdt_enabled=True)
-        st = _state(current_equity=3000.0)
-        with patch.object(RiskManager, "_day_trades_remaining", return_value=0):
-            assert await rm.pdt_allows_entry(st) is False
-
-    async def test_positive_day_trades_allows(self):
-        rm = _rm(pdt_enabled=True)
-        st = _state(current_equity=3000.0)
-        with patch.object(RiskManager, "_day_trades_remaining", return_value=2):
-            assert await rm.pdt_allows_entry(st) is True
-
-    async def test_one_day_trade_allows_simple(self):
-        # X-P2 简化：DTR=1 + 已有今日入场仓 → DTR>0 仍放行
-        # 同日退出门控由 X-P1（submit_exit 检查 DTR=0 时延迟）兜底
-        rm = _rm(pdt_enabled=True)
-        st = _state(current_equity=3000.0)
-        with patch.object(RiskManager, "_day_trades_remaining", return_value=1):
-            assert await rm.pdt_allows_entry(st) is True
-
-    async def test_gate_blocks_when_pdt_exhausted(self):
-        rm = _rm(pdt_enabled=True)
-        st = _state(current_equity=3000.0)
-        with patch.object(RiskManager, "_day_trades_remaining", return_value=0):
-            orders = await _gate(rm, [_sig()], st)
-        assert orders == []
-
-
-# ── DayTradesRemaining 解析 ─────────────────────────────────────────────
-
-
 class TestParseDayTrades:
     def test_plain_int(self):
         assert _parse_day_trades_remaining("3") == 3

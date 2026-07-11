@@ -17,7 +17,7 @@
 | 类别 | 数量 | 代表性 |
 |------|------|--------|
 | 安全/隔离 | 1 P1 | PDT 出口路径无门控 → 参照 ibkr-ai-quant 07-07事故 |
-| DTR 预扣漏洞 | 1 P1 | 同日退出门控由 X-P1 兜底，入场侧保持简单 `DTR > 0` ✅ |
+| DTR 预扣漏洞 | — | 入口不检查 DTR，只靠出口 X-P1 兜底 ✅ 已简化 |
 | 逻辑/正确性 | 4 P2 | 候选池积旧(已修)、配置校验缺失(未修) |
 | 性能/效率 | 3 P2-P3 | SQLite连/断、流式订阅、多余RPC |
 | 边界/降级 | 2 P3 | VIX空、yfinance限流 |
@@ -109,8 +109,8 @@ day_entries = sum(1 for p in state.positions.values() if p.entry_date == today)
 
 ### P1-1. PDT 出口路径无门控 → 已修（X-P1），见第八节
 
-### P1-2. DTR 预扣 `remaining > 1` 不防同轮多开 → 见 X-P2  
-**定论**：同日退出门控由 X-P1（`submit_exit` 检查 DTR）兜底。入场侧保持简单 `DTR > 0`，不做本地预扣——同日入场即退出的概率在趋势追踪系统中足够低，不值得增加复杂性。R2 熔断平仓和手动 `/flatten` 场景由 X-P1 保护。
+### P1-2. DTR 预扣 `remaining > 1` 不防同轮多开 → 入口彻底不检查 DTR  
+**定论**：入口不检查 DTR，全部由 X-P1（`submit_exit` 今日入场仓 DTR=0 时延迟退出）兜底。`pdt_allows_entry` 已删除，`gate()` 不再有 PDT 步骤。
 
 ---
 
@@ -313,7 +313,7 @@ check_exits → get_bars (每个持仓)
 ## 九、优先修复建议
 
 1. ~~**X-P1 / P1-1**：PDT 出口路径门控~~ ✅ 已修
-2. ~~**X-P2**：入场 DTR 预扣~~ ✅ 已修
+2. ~~**X-P2**：入场 DTR 预扣~~ ✅ 入口彻底不检查 DTR
 3. **P2-3**：配置语义校验（`model_validator`）
 4. **P2-6**：`daily_bars_cache` 死字段清理
 5. **P3-1**：SQLite 长连接优化（或 aiosqlite）
