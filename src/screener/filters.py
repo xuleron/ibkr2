@@ -275,7 +275,7 @@ class TrendFollowingScreener:
             and rvol_val >= params.cond_a_rvol_min
         )
 
-        return ConditionResult(name="A", score=params.cond_a_score, passed=passed)
+        return ConditionResult(name="A", score=params.cond_a_score, passed=bool(passed))
 
     def _check_condition_b(
         self, df: pd.DataFrame, indicators: dict
@@ -300,7 +300,7 @@ class TrendFollowingScreener:
 
         passed = slope_val > 0 and close_latest > sma50_latest
 
-        return ConditionResult(name="B", score=self.params.cond_b_score, passed=passed)
+        return ConditionResult(name="B", score=self.params.cond_b_score, passed=bool(passed))
 
     def _check_condition_c(
         self, df: pd.DataFrame, indicators: dict
@@ -343,7 +343,7 @@ class TrendFollowingScreener:
 
         passed = touched_sma20 and close_above_sma20
 
-        return ConditionResult(name="C", score=self.params.cond_c_score, passed=passed)
+        return ConditionResult(name="C", score=self.params.cond_c_score, passed=bool(passed))
 
 
 # ── 便捷扫描函数 ──────────────────────────────────────────────────────

@@ -1,0 +1,136 @@
+"""管线纯编排逻辑单测 — streak 结算 / 排队放行 / 持有天数.
+
+pipeline 传递依赖 ib_async；这里注入最小 stub 使模块可导入，
+仅测试不依赖真实 IBKR 的纯逻辑方法。
+"""
+
+from __future__ import annotations
+
+import sys
+import types
+
+# ── ib_async 最小 stub（必须在导入 pipeline 之前）──────────────────────
+if "ib_async" not in sys.modules:
+    stub = types.ModuleType("ib_async")
+    for name in ("IB", "Stock", "Index", "LimitOrder", "MarketOrder", "util"):
+        setattr(stub, name, type(name, (), {}))
+    sys.modules["ib_async"] = stub
+
+import pytest
+
+from src.runtime.state import RuntimeState
+from src.strategy.base import Position
+
+
+class _MiniPipeline:
+    """借用真实 TradingPipeline 的方法，但不跑 __init__（避免组装真实组件）."""
+
+    @staticmethod
+    def make():
+        from src.runtime.pipeline import TradingPipeline
+
+        obj = TradingPipeline.__new__(TradingPipeline)
+        obj.state = RuntimeState()
+        return obj
+
+
+def _pos(symbol="AAPL", entry=100.0, shares=10, strategy="TF") -> Position:
+    return Position(symbol, strategy, shares, entry, entry * 0.93, "2026-07-08")
+
+
+# ── streak 结算 (R7 输入) ───────────────────────────────────────────────
+
+
+class TestSettleStreak:
+    def test_win_from_zero(self):
+        p = _MiniPipeline.make()
+        p.state.streak = 0
+        p._settle_closed(_pos(entry=100.0), exit_price=110.0)
+        assert p.state.streak == 1
+
+    def test_consecutive_wins_accumulate(self):
+        p = _MiniPipeline.make()
+        p.state.streak = 2
+        p._settle_closed(_pos(entry=100.0), exit_price=110.0)
+        assert p.state.streak == 3
+
+    def test_loss_from_zero(self):
+        p = _MiniPipeline.make()
+        p.state.streak = 0
+        p._settle_closed(_pos(entry=100.0), exit_price=90.0)
+        assert p.state.streak == -1
+
+    def test_consecutive_losses_accumulate(self):
+        p = _MiniPipeline.make()
+        p.state.streak = -2
+        p._settle_closed(_pos(entry=100.0), exit_price=90.0)
+        assert p.state.streak == -3
+
+    def test_win_breaks_losing_streak(self):
+        # 关键：连亏中来一笔盈利，streak 应重置为 +1 而非继续累加
+        p = _MiniPipeline.make()
+        p.state.streak = -4
+        p._settle_closed(_pos(entry=100.0), exit_price=110.0)
+        assert p.state.streak == 1
+
+    def test_loss_breaks_winning_streak(self):
+        p = _MiniPipeline.make()
+        p.state.streak = 3
+        p._settle_closed(_pos(entry=100.0), exit_price=90.0)
+        assert p.state.streak == -1
+
+
+# ── 持有交易日数 (ED T+N 输入) ─────────────────────────────────────────
+
+
+class TestTradingDaysHeld:
+    def test_returns_dict_for_positions(self, monkeypatch):
+        from src.runtime import pipeline as pl
+        from src.runtime import clock
+
+        # 冻结交易日历，避免依赖真实 pandas_market_calendars
+        import datetime as _dt
+
+        recent = [
+            _dt.date(2026, 7, 6),
+            _dt.date(2026, 7, 7),
+            _dt.date(2026, 7, 8),
+            _dt.date(2026, 7, 9),
+        ]
+        # _trading_days_held 内部 from src.runtime.clock import get_last_n_trading_days
+        monkeypatch.setattr(clock, "get_last_n_trading_days", lambda n: recent)
+
+        class _FakeNow:
+            @staticmethod
+            def strftime(fmt):
+                return "2026-07-09"
+
+        # now_et 在 pipeline 模块级导入
+        monkeypatch.setattr(pl, "now_et", lambda: _FakeNow())
+
+        p = _MiniPipeline.make()
+        p.state.positions = {"AAPL": _pos(strategy="ED")}
+        p.state.positions["AAPL"].entry_date = "2026-07-07"
+        held = p._trading_days_held()
+        # 7/7 入场，今日 7/9 → 相隔 2 个交易日
+        assert held["AAPL"] == 2
+
+
+# ── 排队放行引用正确性 ──────────────────────────────────────────────────
+
+
+class TestDrainQueueRef:
+    async def test_no_room_keeps_queue(self):
+        # 验证 self.risk.risk.max_positions 引用链正确（曾担心是 bug）
+        from src.config.settings import AccountConfig, RiskConfig
+        from src.risk.manager import RiskManager
+        from src.strategy.base import EntrySignal
+
+        p = _MiniPipeline.make()
+        p.risk = RiskManager(RiskConfig(max_positions=2), AccountConfig())
+        p.state.positions = {"X": _pos("X"), "Y": _pos("Y")}  # 已满
+        p.state.pending_queue = [EntrySignal("Z", "TF", 100.0, 93.0)]
+
+        await p._drain_pending_queue({})
+        # 满仓 → 队列保持不变，且不抛 AttributeError
+        assert len(p.state.pending_queue) == 1
