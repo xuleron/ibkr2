@@ -190,6 +190,9 @@ class OrderExecutor:
                 LOG.warning("平仓未确认成交 %s x%s (%s)，已撤单", sym, qty, reason)
                 return False, 0.0
             fill_price = self._fill_price(trade, 0.0)
+            # P2-20: 退出滑点模拟——卖出成交价 × (1 - slippage)，与建仓对称
+            if fill_price > 0:
+                fill_price = fill_price * (1.0 - self.risk.slippage_pct)
             return True, fill_price
         except Exception as e:
             LOG.error("平仓异常 %s: %s", sym, e)

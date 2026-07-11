@@ -48,7 +48,7 @@ async def fetch_daily_bars_single(
                 period=period,
                 interval="1d",
                 progress=False,
-                auto_adjust=False,  # 保留原始 OHLC，避免复权扭曲跳空(ED)
+                auto_adjust=True,  # 与 IBKR 复权对齐（P2-18），防拆股后数据源切换价格跳变
             ),
         )
         if data is None or data.empty:
@@ -92,7 +92,7 @@ async def fetch_daily_bars_batch(
                     period=period,
                     interval="1d",
                     progress=False,
-                    auto_adjust=False,  # 保留原始 OHLC，避免复权扭曲跳空(ED)
+                    auto_adjust=True,  # 与 IBKR 复权对齐（P2-18），防拆股后数据源切换价格跳变
                 ),
             )
 

@@ -50,13 +50,33 @@ def is_nyse_trading_day(d: date | None = None) -> bool:
     return not _is_nyse_holiday(d)
 
 
+def _market_close_time(d: date | None = None) -> time:
+    """返回当日收盘时间。早收日返回 13:00，默认 16:00（P2-19）."""
+    d = d or now_et().date()
+    try:
+        import pandas as pd
+        import pandas_market_calendars as mcal
+
+        cal = mcal.get_calendar("XNYS")
+        ts = pd.Timestamp(d)
+        sched = cal.schedule(start_date=ts, end_date=ts)
+        if sched.empty:
+            return REGULAR_CLOSE
+        close_et = sched.iloc[0]["market_close"].to_pydatetime()
+        return close_et.time()
+    except Exception:
+        pass  # 日历数据不可用（如未来日期），退 16:00
+    return REGULAR_CLOSE
+
+
 def is_regular_session_open_at(dt: datetime | None = None) -> bool:
-    """判断是否在常规交易时段内 (09:30–16:00 ET)."""
+    """判断是否在常规交易时段内."""
     dt = dt or now_et()
     if not is_nyse_trading_day(dt.date()):
         return False
     t = dt.timetz()
-    return REGULAR_OPEN <= t < REGULAR_CLOSE
+    close_time = _market_close_time(dt.date())
+    return REGULAR_OPEN <= t < close_time
 
 
 def market_phase(dt: datetime | None = None) -> MarketPhase:
@@ -82,7 +102,8 @@ def market_phase(dt: datetime | None = None) -> MarketPhase:
         return "ACTIVE"
     if t < BASE_WINDOW_END:
         return "BASE_WINDOW"
-    if t < REGULAR_CLOSE:
+    close_time = _market_close_time(dt.date())
+    if t < close_time:
         return "ACTIVE"
     return "POST_MARKET"
 

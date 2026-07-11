@@ -58,6 +58,8 @@ class IBKRConnectionManager:
                     self.ib.reqMarketDataType(4)
                 except Exception:
                     pass
+                LOG.warning("Paper 模式使用 frozen 数据——所有行情延迟 15+ 分钟。"
+                           "入场/退出/ED 跳空判断均基于旧数据，paper 验证结果不反映实盘")
             LOG.info("IBKR 连接成功")
         except Exception as e:
             self._connect_failures += 1
