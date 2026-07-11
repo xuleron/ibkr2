@@ -120,8 +120,8 @@ class RiskManager:
             LOG.info("R8: 处于禁开新仓时间窗，拒绝所有新信号")
             return []
 
-        # PDT: 日内交易次数不足时拒绝所有新信号（唯一入口）
-        if not await self.pdt_allows_entry(state):
+        # PDT: 日内交易次数不足时拒绝所有新信号（唯一入口；传入信号数用于本地预扣）
+        if not await self.pdt_allows_entry(state, signals_count=len(signals)):
             LOG.warning("PDT: 剩余日内交易次数不足，拒绝所有新信号")
             return []
 
@@ -313,7 +313,7 @@ class RiskManager:
 
     # ── PDT (Pattern Day Trader) ───────────────────────────────────
 
-    async def pdt_allows_entry(self, state) -> bool:
+    async def pdt_allows_entry(self, state, signals_count: int = 0) -> bool:
         """唯一的 PDT 检查入口 —— 所有 PDT 判断都走此方法.
 
         返回 True 表示 PDT 规则允许开新仓。
@@ -326,7 +326,11 @@ class RiskManager:
         当前实现：
         - 开关关闭 → 直接放行
         - 账户净值 ≥ pdt_min_equity（默认 $25k）→ 不受 PDT 约束，放行
-        - 否则读取 IBKR 的 DayTradesRemaining，≤ 1 则拒绝（X-P2 预留退出缓冲）
+        - 否则读取 IBKR 的 DayTradesRemaining：
+            用本地计数替代简单阈值。统计已有今日入场仓 + 本批最多可入的 N 笔，
+            保障 projected + 1（保底）≤ remaining。
+            IBKR 的 DTR 只在卖出后扣减，同次 gate() 内多笔信号全读同一值，
+            不能靠静态阈值拦截同轮多开（X-P2，对照 ibkr-ai-quant 07-07）。
         - 无法获取（未连接/paper/异常）→ 放行（不因数据缺失误伤）
         """
         if not self.risk.pdt_enabled:
@@ -342,9 +346,20 @@ class RiskManager:
             # 拿不到官方数据时不拦截（避免误伤），仅告警
             LOG.debug("PDT: 无法获取 DayTradesRemaining，默认放行")
             return True
-        # X-P2: 预留缓冲，DTR≤1 时拒新入场（防开仓后退出打穿最后配额，
-        # 对照 ibkr-ai-quant 07-07 事故)
-        return remaining > 1
+
+        # X-P2: 本地计数 — 统计已有今日入场仓 + 本批最多入几笔
+        today = now_et().strftime("%Y-%m-%d")
+        today_entries = sum(1 for p in state.positions.values() if getattr(p, "entry_date", "") == today)
+        # 本批最多可入：信号数上限不能超过剩余仓位
+        ceiling = min(signals_count, self.risk.max_positions - len(state.positions))
+        ceiling = max(ceiling, 0)  # 满仓时 ceiling=0
+        projected = today_entries + ceiling
+        # 需至少预留 1 个 DTR 槽位作退出保底
+        if remaining <= projected:
+            LOG.warning("PDT: DTR=%d 不足以覆盖已有今日入场=%d + 本批最多=%d（需%d），拒绝新入场",
+                        remaining, today_entries, ceiling, projected + 1)
+            return False
+        return True
 
     async def _day_trades_remaining(self, state) -> int | None:
         """从 IBKR accountSummary 读取剩余日内交易次数.
