@@ -153,6 +153,43 @@ class TestMultiAccount:
         rows = await ex.fetch_ib_positions(st)
         assert rows == [{"symbol": "DNTH", "qty": 7.0, "avg_cost": 98.14, "market_price": None}]
 
+    async def test_fetch_ib_positions_snapshot_fallback(self, monkeypatch):
+        # portfolio 无现价时，用行情快照补齐（休市/frozen 场景）
+        import asyncio as _aio
+        ex = OrderExecutor(RiskConfig())
+
+        class _P:
+            def __init__(self, sym, qty, avg):
+                self.contract = type("C", (), {"symbol": sym})()
+                self.position = qty
+                self.account = ""
+                self.avgCost = avg
+
+        class _Ticker:
+            def marketPrice(self):
+                return 102.30
+
+        class _IB:
+            async def reqPositionsAsync(self):
+                return [_P("DNTH", 7, 98.14)]
+
+            def portfolio(self):
+                return []  # 无现价
+
+            def reqMktData(self, contract, *a, **k):
+                return _Ticker()
+
+            def cancelMktData(self, contract):
+                pass
+
+        async def _fast_sleep(*a, **k):
+            return None
+        monkeypatch.setattr(_aio, "sleep", _fast_sleep)
+
+        st = RuntimeState(ib=_IB(), connected=True)
+        rows = await ex.fetch_ib_positions(st)
+        assert rows[0]["market_price"] == 102.30  # 快照补齐
+
     async def test_fetch_ib_positions_no_connection(self):
         ex = OrderExecutor(RiskConfig())
         assert await ex.fetch_ib_positions(RuntimeState(ib=None, connected=False)) == []

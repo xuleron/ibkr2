@@ -191,8 +191,50 @@ class OrderExecutor:
                 "qty": qty,
                 "avg_cost": float(getattr(p, "avgCost", 0.0) or 0.0),
                 "market_price": price_map.get(sym),
+                "_contract": p.contract,  # 供快照现价用（内部字段）
             })
+
+        # portfolio 无现价（休市/未订阅）时，用行情快照补齐
+        missing = [r for r in out if not r.get("market_price")]
+        if missing:
+            await self._fill_snapshot_prices(state, missing)
+
+        for r in out:
+            r.pop("_contract", None)  # 移除内部字段
         return out
+
+    async def _fill_snapshot_prices(self, state, rows: list[dict]) -> None:
+        """为缺现价的持仓请求行情快照（frozen），填 market_price."""
+        try:
+            ib = state.ib
+            tickers = {}
+            for r in rows:
+                contract = r.get("_contract")
+                if contract is None:
+                    continue
+                tickers[r["symbol"]] = ib.reqMktData(contract, "", True, False)  # snapshot=True
+            await asyncio.sleep(2)  # 等快照回填
+            for r in rows:
+                t = tickers.get(r["symbol"])
+                if t is None:
+                    continue
+                px = t.marketPrice()
+                # marketPrice 可能 NaN；close 作兜底
+                if px and px == px and px > 0:
+                    r["market_price"] = float(px)
+                else:
+                    close = getattr(t, "close", None)
+                    if close and close == close and close > 0:
+                        r["market_price"] = float(close)
+            for r in rows:
+                contract = r.get("_contract")
+                if contract is not None:
+                    try:
+                        ib.cancelMktData(contract)
+                    except Exception:
+                        pass
+        except Exception as e:
+            LOG.debug("快照现价获取失败: %s", e)
 
     async def sync_positions(self, state) -> None:
         """从 IBKR 同步实际持仓，校准本地 state.positions 的股数.

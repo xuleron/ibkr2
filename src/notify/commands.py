@@ -42,11 +42,12 @@ _HELP = (
 class CommandListener:
     """Telegram 命令 long-poll 监听器."""
 
-    def __init__(self, state, risk, executor, notify_config) -> None:
+    def __init__(self, state, risk, executor, notify_config, cache=None) -> None:
         self.state = state
         self.risk = risk
         self.executor = executor
         self.config = notify_config
+        self.cache = cache
         self.token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
         self.chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
@@ -65,7 +66,7 @@ class CommandListener:
         cmd = text.strip().split()[0].lower().split("@")[0] if text.strip() else ""
 
         if cmd in ("/status", "/positions"):
-            return await build_status_summary(self.state, self.risk, executor=self.executor)
+            return await build_status_summary(self.state, self.risk, executor=self.executor, cache=self.cache)
         if cmd == "/help":
             return _HELP
         if cmd == "/pause":

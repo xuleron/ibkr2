@@ -111,7 +111,7 @@ async def _run() -> None:
     )
 
     # ── 5. 命令监听器（Telegram）─────────────────────────────────────
-    listener = CommandListener(state, risk, executor, settings.notify)
+    listener = CommandListener(state, risk, executor, settings.notify, cache=cache)
     listener_stop = asyncio.Event()
 
     # ── 6. 信号处理 ─────────────────────────────────────────────────

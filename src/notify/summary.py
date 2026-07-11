@@ -44,13 +44,14 @@ def _calendar_line(et) -> str:
     return f"交易日（美东{name}，常规时段外）"
 
 
-async def build_status_summary(state, risk, *, executor=None, connected: bool | None = None) -> str:
+async def build_status_summary(state, risk, *, executor=None, cache=None, connected: bool | None = None) -> str:
     """构造多行状态摘要文本（中文）.
 
     Args:
         state: RuntimeState
         risk: RiskManager（用于取净值 / PDT）
         executor: OrderExecutor（可选，用于查 IBKR 账户实际持仓）
+        cache: DailyBarCache（可选，现价取不到时回退最后收盘价）
         connected: 覆盖连接状态显示；None 时用 state.connected
     """
     lines: list[str] = []
@@ -98,26 +99,37 @@ async def build_status_summary(state, risk, *, executor=None, connected: bool | 
     regular = [r for r in ib_pos if r["symbol"] not in excluded]
     etf = [r for r in ib_pos if r["symbol"] in excluded]
 
+    # 现价缺失（休市/paper frozen）时，回退缓存最后收盘价
+    if cache is not None:
+        for r in ib_pos:
+            if not r.get("market_price"):
+                try:
+                    df = await cache.get_bars(r["symbol"], lookback_days=5)
+                    if df is not None and not df.empty:
+                        r["market_price"] = float(df["close"].iloc[-1])
+                except Exception:
+                    pass
+
+    def _px_str(r) -> str:
+        px = r.get("market_price")
+        return f" 现价{px:.2f}" if px else ""
+
     lines.append("")
     lines.append(f"💼 账户持仓（{len(regular)} 个，系统管理）：")
     for r in sorted(regular, key=lambda x: x["symbol"])[:20]:
         sym = r["symbol"]
-        px = r.get("market_price")
-        px_str = f" 现价{px:.2f}" if px else ""
         managed = positions.get(sym)
         if managed is not None:
-            lines.append(f"  • {sym} {_qty(r['qty'])}股 @成本{r['avg_cost']:.2f}{px_str} 止损{managed.stop_price:.2f}")
+            lines.append(f"  • {sym} {_qty(r['qty'])}股 @成本{r['avg_cost']:.2f}{_px_str(r)} 止损{managed.stop_price:.2f}")
         else:
-            lines.append(f"  • {sym} {_qty(r['qty'])}股 @成本{r['avg_cost']:.2f}{px_str}")
+            lines.append(f"  • {sym} {_qty(r['qty'])}股 @成本{r['avg_cost']:.2f}{_px_str(r)}")
     if not regular:
         lines.append("  （无 / 未连接）")
 
     lines.append("")
     lines.append(f"📥 ETF 持仓（{len(etf)} 个，不交易）：")
     for r in sorted(etf, key=lambda x: x["symbol"])[:20]:
-        px = r.get("market_price")
-        px_str = f" 现价{px:.2f}" if px else ""
-        lines.append(f"  • {r['symbol']} {_qty(r['qty'])}股 @成本{r['avg_cost']:.2f}{px_str}")
+        lines.append(f"  • {r['symbol']} {_qty(r['qty'])}股 @成本{r['avg_cost']:.2f}{_px_str(r)}")
     if not etf:
         lines.append("  （无）")
 
