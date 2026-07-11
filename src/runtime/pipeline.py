@@ -750,13 +750,6 @@ class TradingPipeline:
                             prices[sym] = float(px)
             except Exception as e:
                 LOG.debug("实时价格获取失败，用缓存兜底: %s", e)
-            finally:
-                # 取消订阅，避免快照请求累积泄漏
-                for contract in contracts.values():
-                    try:
-                        self.state.ib.cancelMktData(contract)
-                    except Exception:
-                        pass
 
         # 缺失的用缓存最后收盘价
         for sym in symbols:
