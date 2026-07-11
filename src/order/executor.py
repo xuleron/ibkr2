@@ -11,7 +11,7 @@ import asyncio
 import logging
 
 from src.config.settings import RiskConfig
-from src.risk.manager import SizedOrder
+from src.risk.manager import PDT_UNLIMITED, SizedOrder, _parse_day_trades_remaining
 from src.runtime.clock import now_et
 from src.strategy.base import Position
 
@@ -140,6 +140,16 @@ class OrderExecutor:
         if state.ib is None or not state.connected:
             LOG.warning("[dry-run] 未连接 IBKR，跳过平仓: %s x%s (%s)", sym, qty, reason)
             return False, 0.0
+
+        # X-P1: PDT 退出门控 — 今日入场仓在 DTR=0 时延迟到次日退出，
+        # 防 MarketOrder 消耗最后配额导致违规（对照 ibkr-ai-quant 07-07 事故）
+        if self.risk.pdt_enabled and position.entry_date:
+            today = now_et().strftime("%Y-%m-%d")
+            if position.entry_date == today:
+                remaining = await self._day_trades_remaining(state)
+                if remaining is not None and remaining <= 0:
+                    LOG.warning("PDT: DTR=0，延迟退出 %s（今日入场仓，隔日再平）", sym)
+                    return False, 0.0
 
         try:
             from ib_async import MarketOrder
@@ -336,6 +346,23 @@ class OrderExecutor:
         if price >= 1.0:
             return round(price, 2)
         return round(price, 4)
+
+    async def _day_trades_remaining(self, state) -> int | None:
+        """查询 IBKR 剩余日内交易次数，用于 PDT 退出门控."""
+        try:
+            summary = await state.ib.accountSummaryAsync()
+            _acct = self._acct(state)
+            raw = None
+            for row in summary:
+                if row.tag != "DayTradesRemaining":
+                    continue
+                if _acct and getattr(row, "account", "") not in ("", _acct):
+                    continue
+                raw = row.value
+                break
+            return _parse_day_trades_remaining(raw)
+        except Exception:
+            return None
 
     async def _cancel_open_orders(self, ib, symbol: str, state=None) -> None:
         """撤销某标的的全部在途单（成交前状态），用于强平前清场防超卖."""

@@ -306,6 +306,13 @@ class TestPDT:
         with patch.object(RiskManager, "_day_trades_remaining", return_value=2):
             assert await rm.pdt_allows_entry(st) is True
 
+    async def test_one_day_trade_rejects_for_buffer(self):
+        # X-P2: DTR=1 时预留退出缓冲，拒新入场（防开仓后退出打穿最后配额）
+        rm = _rm(pdt_enabled=True)
+        st = _state(current_equity=3000.0)
+        with patch.object(RiskManager, "_day_trades_remaining", return_value=1):
+            assert await rm.pdt_allows_entry(st) is False
+
     async def test_gate_blocks_when_pdt_exhausted(self):
         rm = _rm(pdt_enabled=True)
         st = _state(current_equity=3000.0)

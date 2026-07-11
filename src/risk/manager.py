@@ -326,7 +326,7 @@ class RiskManager:
         当前实现：
         - 开关关闭 → 直接放行
         - 账户净值 ≥ pdt_min_equity（默认 $25k）→ 不受 PDT 约束，放行
-        - 否则读取 IBKR 的 DayTradesRemaining，<= 0 则拒绝
+        - 否则读取 IBKR 的 DayTradesRemaining，≤ 1 则拒绝（X-P2 预留退出缓冲）
         - 无法获取（未连接/paper/异常）→ 放行（不因数据缺失误伤）
         """
         if not self.risk.pdt_enabled:
@@ -342,7 +342,9 @@ class RiskManager:
             # 拿不到官方数据时不拦截（避免误伤），仅告警
             LOG.debug("PDT: 无法获取 DayTradesRemaining，默认放行")
             return True
-        return remaining > 0
+        # X-P2: 预留缓冲，DTR≤1 时拒新入场（防开仓后退出打穿最后配额，
+        # 对照 ibkr-ai-quant 07-07 事故)
+        return remaining > 1
 
     async def _day_trades_remaining(self, state) -> int | None:
         """从 IBKR accountSummary 读取剩余日内交易次数.
