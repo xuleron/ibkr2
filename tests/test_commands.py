@@ -76,6 +76,21 @@ class TestSummary:
         etf_idx = text.index("ETF 持仓")
         assert text.index("DNTH") < etf_idx and text.index("QQQM") > acct_idx
 
+    async def test_current_price_and_fractional_shares(self):
+        # 现价显示 + 碎股不显示为整数
+        class _Ex:
+            async def fetch_ib_positions(self, state):
+                return [
+                    {"symbol": "DNTH", "qty": 7.5, "avg_cost": 98.14, "market_price": 101.20},
+                    {"symbol": "QQQM", "qty": 3.25, "avg_cost": 293.56, "market_price": 295.0},
+                ]
+
+        st = _state(excluded_symbols=frozenset({"QQQM"}))
+        text = await build_status_summary(st, _risk(), executor=_Ex())
+        assert "DNTH 7.5股" in text and "现价101.20" in text  # 碎股 + 现价
+        assert "QQQM 3.25股" in text and "现价295.00" in text
+        assert "7.0股" not in text  # 不出现 .0 整数尾巴
+
     async def test_flags_shown(self):
         st = _state(paused=True, risk_halted=True)
         text = await build_status_summary(st, _risk())

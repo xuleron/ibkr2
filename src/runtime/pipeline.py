@@ -152,8 +152,8 @@ class TradingPipeline:
                 meta={"adopted": True, "adopt_price": current},
             )
             adopted += 1
-            LOG.info("接管持仓 %s x%d 成本%.2f 现价%.2f 止损%.2f", sym, r["qty"], r["avg_cost"], current, stop)
-            self._notify("system", f"🔵 接管持仓 {sym} x{r['qty']} 现价{current:.2f} 止损{stop:.2f}")
+            LOG.info("接管持仓 %s x%s 成本%.2f 现价%.2f 止损%.2f", sym, r["qty"], r["avg_cost"], current, stop)
+            self._notify("system", f"🔵 接管持仓 {sym} x{r['qty']:g} 现价{current:.2f} 止损{stop:.2f}")
 
         if adopted:
             self.state.save_positions(self.positions_path)
@@ -448,7 +448,7 @@ class TradingPipeline:
                 self.state.positions[pos.symbol] = pos
                 self._notify(
                     "trades",
-                    f"🟢 建仓 {pos.symbol} [{pos.strategy}] x{pos.shares} @{pos.entry_price:.2f} 止损{pos.stop_price:.2f}",
+                    f"🟢 建仓 {pos.symbol} [{pos.strategy}] x{pos.shares:g} @{pos.entry_price:.2f} 止损{pos.stop_price:.2f}",
                 )
                 # ED 建仓时记录统计（earnings_date 从 meta 取，与退出配对一致）
                 if pos.strategy == "ED":
@@ -489,8 +489,8 @@ class TradingPipeline:
             if d.kind == "PARTIAL":
                 pos.shares -= d.exit_shares
                 pos.scaled_out = True
-                LOG.info("%s 部分减仓 %d 股，剩余 %d", pos.symbol, d.exit_shares, pos.shares)
-                self._notify("trades", f"🟡 减仓 {pos.symbol} [{pos.strategy}] -{d.exit_shares}股 剩余{pos.shares} ({d.reason})")
+                LOG.info("%s 部分减仓 %s 股，剩余 %s", pos.symbol, d.exit_shares, pos.shares)
+                self._notify("trades", f"🟡 减仓 {pos.symbol} [{pos.strategy}] -{d.exit_shares:g}股 剩余{pos.shares:g} ({d.reason})")
             else:  # FULL
                 pos.exit_reason = d.reason
                 self._settle_closed(pos, live_prices.get(pos.symbol, pos.entry_price))
@@ -515,7 +515,7 @@ class TradingPipeline:
         emoji = "✅" if win else "🔴"
         self._notify(
             "trades",
-            f"{emoji} 平仓 {pos.symbol} [{pos.strategy}] x{pos.shares} @{exit_price:.2f} 盈亏{pnl:+.2f} ({pos.exit_reason or '退出'})",
+            f"{emoji} 平仓 {pos.symbol} [{pos.strategy}] x{pos.shares:g} @{exit_price:.2f} 盈亏{pnl:+.2f} ({pos.exit_reason or '退出'})",
         )
 
         if pos.strategy == "ED":

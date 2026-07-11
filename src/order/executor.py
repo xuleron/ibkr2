@@ -118,7 +118,7 @@ class OrderExecutor:
             return False
 
         if state.ib is None or not state.connected:
-            LOG.warning("[dry-run] 未连接 IBKR，跳过平仓: %s x%d (%s)", sym, qty, reason)
+            LOG.warning("[dry-run] 未连接 IBKR，跳过平仓: %s x%s (%s)", sym, qty, reason)
             return False
 
         try:
@@ -140,10 +140,10 @@ class OrderExecutor:
             if self.account_id:
                 order.account = self.account_id
             trade = ib.placeOrder(contract, order)
-            LOG.info("平仓 %s SELL x%d (%s)", sym, qty, reason)
+            LOG.info("平仓 %s SELL x%s (%s)", sym, qty, reason)
             filled = await self._await_fill(trade, wait_sec=_FILL_WAIT_SEC)
             if not filled:
-                LOG.warning("平仓未确认成交 %s x%d (%s)", sym, qty, reason)
+                LOG.warning("平仓未确认成交 %s x%s (%s)", sym, qty, reason)
             return filled
         except Exception as e:
             LOG.error("平仓异常 %s: %s", sym, e)
@@ -154,8 +154,11 @@ class OrderExecutor:
     async def fetch_ib_positions(self, state) -> list[dict]:
         """查询 IBKR 账户实际持仓（按 account_id 过滤），供展示/对账.
 
+        用 reqPositionsAsync 取仓量/成本，并合并 ib.portfolio() 的现价（若有）。
+
         Returns:
-            [{"symbol", "qty", "avg_cost"}]；未连接或失败返回 []。
+            [{"symbol", "qty", "avg_cost", "market_price"}]；未连接或失败返回 []。
+            market_price 取不到时为 None。
         """
         if state.ib is None or not state.connected:
             return []
@@ -164,17 +167,30 @@ class OrderExecutor:
         except Exception as e:
             LOG.debug("fetch_ib_positions 失败: %s", e)
             return []
+
+        # 现价来自 portfolio（IBKR 推送缓存），按 symbol 建映射
+        price_map: dict[str, float] = {}
+        try:
+            for item in state.ib.portfolio():
+                px = float(getattr(item, "marketPrice", 0.0) or 0.0)
+                if px > 0:
+                    price_map[item.contract.symbol.upper()] = px
+        except Exception:
+            pass
+
         out: list[dict] = []
         for p in ib_positions:
-            qty = int(p.position)
+            qty = float(p.position)
             if qty == 0:
                 continue
             if self.account_id and getattr(p, "account", "") != self.account_id:
                 continue
+            sym = p.contract.symbol.upper()
             out.append({
-                "symbol": p.contract.symbol.upper(),
+                "symbol": sym,
                 "qty": qty,
                 "avg_cost": float(getattr(p, "avgCost", 0.0) or 0.0),
+                "market_price": price_map.get(sym),
             })
         return out
 
@@ -189,29 +205,29 @@ class OrderExecutor:
         try:
             ib = state.ib
             ib_positions = await ib.reqPositionsAsync()
-            # 多账号时只保留目标账号的持仓
+            # 多账号时只保留目标账号的持仓（碎股：用 float）
             ib_map = {
-                p.contract.symbol.upper(): int(p.position)
+                p.contract.symbol.upper(): float(p.position)
                 for p in ib_positions
-                if int(p.position) != 0
+                if float(p.position) != 0
                 and (not self.account_id or getattr(p, "account", "") == self.account_id)
             }
 
             for sym, pos in list(state.positions.items()):
-                ib_qty = ib_map.get(sym, 0)
+                ib_qty = ib_map.get(sym, 0.0)
                 if ib_qty == 0:
                     LOG.warning("持仓同步: 本地有 %s 但 IBKR 已无，移除本地记录", sym)
                     state.positions.pop(sym, None)
-                elif ib_qty != pos.shares:
-                    LOG.warning("持仓同步: %s 股数校准 %d → %d", sym, pos.shares, ib_qty)
+                elif abs(ib_qty - pos.shares) > 1e-9:
+                    LOG.warning("持仓同步: %s 股数校准 %s → %s", sym, pos.shares, ib_qty)
                     pos.shares = ib_qty
 
             for sym, qty in ib_map.items():
                 if sym not in state.positions:
                     if sym in getattr(state, "excluded_symbols", frozenset()):
-                        LOG.debug("持仓同步: %s x%d 在排除名单（定投），忽略不动", sym, qty)
+                        LOG.debug("持仓同步: %s x%s 在排除名单（定投），忽略不动", sym, qty)
                     else:
-                        LOG.warning("持仓同步: IBKR 有 %s x%d 但本地无记录（外部持仓，忽略）", sym, qty)
+                        LOG.warning("持仓同步: IBKR 有 %s x%s 但本地无记录（外部持仓，忽略）", sym, qty)
         except Exception as e:
             LOG.warning("持仓同步失败: %s", e)
 

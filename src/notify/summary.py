@@ -21,6 +21,17 @@ def _money(x) -> str:
         return "—"
 
 
+def _qty(x) -> str:
+    """股数格式化：整数不带小数，碎股保留最多 4 位有效小数."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return str(x)
+    if abs(v - round(v)) < 1e-9:
+        return str(int(round(v)))
+    return f"{v:.4f}".rstrip("0").rstrip(".")
+
+
 def _calendar_line(et) -> str:
     wd = et.weekday()
     name = _WD[wd]
@@ -91,18 +102,22 @@ async def build_status_summary(state, risk, *, executor=None, connected: bool | 
     lines.append(f"💼 账户持仓（{len(regular)} 个，系统管理）：")
     for r in sorted(regular, key=lambda x: x["symbol"])[:20]:
         sym = r["symbol"]
+        px = r.get("market_price")
+        px_str = f" 现价{px:.2f}" if px else ""
         managed = positions.get(sym)
         if managed is not None:
-            lines.append(f"  • {sym} {r['qty']}股 @成本{r['avg_cost']:.2f} 止损{managed.stop_price:.2f}")
+            lines.append(f"  • {sym} {_qty(r['qty'])}股 @成本{r['avg_cost']:.2f}{px_str} 止损{managed.stop_price:.2f}")
         else:
-            lines.append(f"  • {sym} {r['qty']}股 @成本{r['avg_cost']:.2f}")
+            lines.append(f"  • {sym} {_qty(r['qty'])}股 @成本{r['avg_cost']:.2f}{px_str}")
     if not regular:
         lines.append("  （无 / 未连接）")
 
     lines.append("")
     lines.append(f"📥 ETF 持仓（{len(etf)} 个，不交易）：")
     for r in sorted(etf, key=lambda x: x["symbol"])[:20]:
-        lines.append(f"  • {r['symbol']} {r['qty']}股 @成本{r['avg_cost']:.2f}")
+        px = r.get("market_price")
+        px_str = f" 现价{px:.2f}" if px else ""
+        lines.append(f"  • {r['symbol']} {_qty(r['qty'])}股 @成本{r['avg_cost']:.2f}{px_str}")
     if not etf:
         lines.append("  （无）")
 

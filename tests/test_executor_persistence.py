@@ -103,7 +103,7 @@ class TestMultiAccount:
         assert OrderExecutor(RiskConfig()).account_id == ""
 
     async def test_fetch_ib_positions_filters_and_maps(self):
-        # 查真实持仓：按账号过滤 + 提取 symbol/qty/avg_cost，过滤 0 仓
+        # 查真实持仓：按账号过滤 + 提取 symbol/qty(float)/avg_cost/现价，过滤 0 仓
         ex = OrderExecutor(RiskConfig(), account_id="U222")
 
         class _P:
@@ -113,17 +113,45 @@ class TestMultiAccount:
                 self.account = account
                 self.avgCost = avg
 
+        class _PF:
+            def __init__(self, sym, px):
+                self.contract = type("C", (), {"symbol": sym})()
+                self.marketPrice = px
+
         class _IB:
             async def reqPositionsAsync(self):
                 return [
-                    _P("AAPL", 10, "U111", 150.0),  # 别的账号
-                    _P("MSFT", 5, "U222", 200.0),   # 目标账号
-                    _P("ZERO", 0, "U222", 0.0),     # 0 仓过滤
+                    _P("AAPL", 10, "U111", 150.0),   # 别的账号
+                    _P("MSFT", 5.5, "U222", 200.0),  # 目标账号（碎股）
+                    _P("ZERO", 0, "U222", 0.0),      # 0 仓过滤
                 ]
+
+            def portfolio(self):
+                return [_PF("MSFT", 210.0)]
 
         st = RuntimeState(ib=_IB(), connected=True)
         rows = await ex.fetch_ib_positions(st)
-        assert rows == [{"symbol": "MSFT", "qty": 5, "avg_cost": 200.0}]
+        assert rows == [{"symbol": "MSFT", "qty": 5.5, "avg_cost": 200.0, "market_price": 210.0}]
+
+    async def test_fetch_ib_positions_no_portfolio_price(self):
+        # portfolio() 不可用时 market_price=None，不抛异常
+        ex = OrderExecutor(RiskConfig())
+
+        class _P:
+            def __init__(self, sym, qty, avg):
+                self.contract = type("C", (), {"symbol": sym})()
+                self.position = qty
+                self.account = ""
+                self.avgCost = avg
+
+        class _IB:
+            async def reqPositionsAsync(self):
+                return [_P("DNTH", 7, 98.14)]
+            # 无 portfolio 方法 → 内部 try/except 兜底
+
+        st = RuntimeState(ib=_IB(), connected=True)
+        rows = await ex.fetch_ib_positions(st)
+        assert rows == [{"symbol": "DNTH", "qty": 7.0, "avg_cost": 98.14, "market_price": None}]
 
     async def test_fetch_ib_positions_no_connection(self):
         ex = OrderExecutor(RiskConfig())

@@ -68,8 +68,8 @@ class Position:
     """已建仓的持仓，跨轮次持久化以便崩溃恢复."""
 
     symbol: str
-    strategy: str  # "TF" | "ED"
-    shares: int
+    strategy: str  # "TF" | "ED" | "ADOPTED"
+    shares: float  # 股数（IBKR 支持碎股，可能非整数）
     entry_price: float
     stop_price: float
     entry_date: str  # YYYY-MM-DD (ET)
@@ -103,7 +103,7 @@ class Position:
         return cls(
             symbol=d["symbol"],
             strategy=d["strategy"],
-            shares=int(d["shares"]),
+            shares=float(d["shares"]),
             entry_price=float(d["entry_price"]),
             stop_price=float(d["stop_price"]),
             entry_date=d["entry_date"],
