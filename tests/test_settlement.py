@@ -81,6 +81,22 @@ class TestSettleWithFillPrice:
         p._settle_closed(pos, 110.0)  # +10/share
         assert p.state.streak == 1  # 盈利 → 连胜+1
 
+    def test_settle_idempotent_no_double_count(self):
+        # 已结算的持仓再次结算不重复计 streak / 已实现盈亏（R3-P0-3）
+        p = _mini()
+        pos = _pos(entry=100.0, shares=10)
+        p._settle_closed(pos, 90.0)   # 亏损 → streak -1
+        assert p.state.streak == -1 and pos.settled is True
+        realized = p.state.day_realized_pnl
+        p._settle_closed(pos, 90.0)   # 再次结算应被跳过
+        assert p.state.streak == -1 and p.state.day_realized_pnl == realized
+
+    def test_settle_accumulates_realized_pnl(self):
+        p = _mini()
+        p._settle_closed(_pos("A", entry=100.0, shares=10), 90.0)   # -100
+        p._settle_closed(_pos("B", entry=100.0, shares=10), 95.0)   # -50
+        assert p.state.day_realized_pnl == pytest.approx(-150.0)
+
     def test_settle_loss(self):
         p = _mini()
         pos = _pos(entry=100.0, shares=10)

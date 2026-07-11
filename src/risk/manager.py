@@ -198,9 +198,19 @@ class RiskManager:
     # ── R2 当日亏损 ────────────────────────────────────────────────
 
     def _daily_loss_halt(self, state) -> bool:
-        if state.day_start_equity <= 0:
+        """R2 当日亏损熔断.
+
+        基于**当日已实现盈亏**相对风控净值基数，paper 模式（净值恒为
+        fallback_equity）下同样有效（R3-P0-1）：
+          亏损比 = -day_realized_pnl / 风控净值 ≥ max_daily_loss_pct → 熔断
+        """
+        base = state.current_equity or state.day_start_equity
+        if base <= 0:
             return False
-        loss_pct = (state.day_start_equity - state.current_equity) / state.day_start_equity
+        realized = getattr(state, "day_realized_pnl", 0.0)
+        if realized >= 0:
+            return False
+        loss_pct = (-realized) / base
         return loss_pct >= self.risk.max_daily_loss_pct
 
     # ── R4 VIX 减半（对现有持仓）─────────────────────────────────────

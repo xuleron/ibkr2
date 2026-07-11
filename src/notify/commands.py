@@ -42,7 +42,7 @@ _HELP = (
 class CommandListener:
     """Telegram 命令 long-poll 监听器."""
 
-    def __init__(self, state, risk, executor, notify_config, cache=None, settle_cb=None) -> None:
+    def __init__(self, state, risk, executor, notify_config, cache=None, settle_cb=None, persist_cb=None) -> None:
         self.state = state
         self.risk = risk
         self.executor = executor
@@ -50,6 +50,8 @@ class CommandListener:
         self.cache = cache
         # 手动平仓结算回调（pipeline._settle_closed），用于更新 streak/ED 统计
         self.settle_cb = settle_cb
+        # 持久化回调（pipeline.save_positions），手动平仓后立即落盘防崩溃双结算（R3-P0-3）
+        self.persist_cb = persist_cb
         self.token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
         self.chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
@@ -105,6 +107,8 @@ class CommandListener:
                 done.append(pos.symbol)
             else:
                 failed.append(pos.symbol)
+        if done:
+            self._persist()  # 立即落盘，防崩溃后 sync 双结算（R3-P0-3）
         msg = f"🧹 平仓完成: {', '.join(done) or '无'}"
         if failed:
             msg += f"\n⚠️ 未确认成交: {', '.join(failed)}"
@@ -119,8 +123,16 @@ class CommandListener:
             pos.exit_reason = "手动/close"
             self._settle(pos, fill_price)
             self.state.positions.pop(symbol, None)
+            self._persist()  # 立即落盘（R3-P0-3）
             return f"✅ 已平仓 {symbol}"
         return f"⚠️ {symbol} 平仓未确认成交（可能未连接或未成交）"
+
+    def _persist(self) -> None:
+        if self.persist_cb is not None:
+            try:
+                self.persist_cb()
+            except Exception:
+                LOG.debug("手动平仓持久化回调失败", exc_info=True)
 
     def _settle(self, pos, fill_price: float) -> None:
         """手动平仓后结算 streak/ED 统计（复用 pipeline._settle_closed）."""

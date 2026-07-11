@@ -149,15 +149,15 @@ class TestDrainQueueRef:
         from src.strategy.base import EntrySignal
 
         p = _MiniPipeline.make()
-        p.risk = RiskManager(RiskConfig(max_positions=5, max_daily_loss_pct=0.04), AccountConfig())
-        p.executor = None  # 不应走到下单（gate 返回空）
-        # 制造 R2 熔断：当日已亏 6%
-        p.state.day_start_equity = 5000.0
+        p.risk = RiskManager(RiskConfig(max_positions=5, max_daily_loss_pct=0.04),
+                             AccountConfig(use_ibkr_equity=False, fallback_equity=5000.0))
+        p.executor = None  # 不应走到下单（gate 因 R2 熔断返回空）
+        # 制造 R2 熔断：当日已实现亏损 6%（净值 5000，亏 300）
+        p.state.day_realized_pnl = -300.0
         p.state.pending_queue = [EntrySignal("Z", "TF", 100.0, 93.0)]
 
         safe_time = datetime(2026, 7, 8, 11, 0, tzinfo=ZoneInfo("America/New_York"))
-        with patch("src.risk.manager.now_et", return_value=safe_time), \
-             patch.object(RiskManager, "_get_equity", return_value=4700.0):
+        with patch("src.risk.manager.now_et", return_value=safe_time):
             await p._drain_pending_queue({})
         # 熔断导致 gate 返回空，但信号必须回补到队列，不丢
         assert [s.symbol for s in p.state.pending_queue] == ["Z"]

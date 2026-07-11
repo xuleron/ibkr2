@@ -114,7 +114,11 @@ async def _run() -> None:
     )
 
     # ── 5. 命令监听器（Telegram）─────────────────────────────────────
-    listener = CommandListener(state, risk, executor, settings.notify, cache=cache, settle_cb=pipeline._settle_closed)
+    listener = CommandListener(
+        state, risk, executor, settings.notify, cache=cache,
+        settle_cb=pipeline._settle_closed,
+        persist_cb=lambda: state.save_positions(ROOT / "data" / "positions.json"),
+    )
     listener_stop = asyncio.Event()
 
     # ── 6. 信号处理 ─────────────────────────────────────────────────

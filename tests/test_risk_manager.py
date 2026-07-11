@@ -79,19 +79,35 @@ class TestR1Sizing:
 
 class TestR2DailyLoss:
     async def test_halt_when_loss_exceeds(self):
+        # R2 基于当日已实现亏损（R3-P0-1）：净值 5000，已亏 300 = 6% > 4% → 熔断
         rm = _rm(max_daily_loss_pct=0.04)
-        # 起始 5000，实时净值 4700 → 亏 6% > 4% → 熔断
-        st = _state(day_start_equity=5000.0)
-        with patch.object(RiskManager, "_get_equity", return_value=4700.0):
+        st = _state(day_realized_pnl=-300.0)
+        with patch.object(RiskManager, "_get_equity", return_value=5000.0):
             orders = await _gate(rm, [_sig()], st)
         assert orders == [] and st.risk_halted is True
 
     async def test_no_halt_within_limit(self):
         rm = _rm(max_daily_loss_pct=0.04)
-        st = _state(day_start_equity=5000.0)
-        with patch.object(RiskManager, "_get_equity", return_value=4900.0):  # 亏 2%
+        st = _state(day_realized_pnl=-100.0)  # 亏 2% < 4%
+        with patch.object(RiskManager, "_get_equity", return_value=5000.0):
             orders = await _gate(rm, [_sig()], st)
         assert len(orders) == 1
+
+    async def test_no_halt_when_profit(self):
+        rm = _rm(max_daily_loss_pct=0.04)
+        st = _state(day_realized_pnl=500.0)  # 盈利
+        with patch.object(RiskManager, "_get_equity", return_value=5000.0):
+            orders = await _gate(rm, [_sig()], st)
+        assert len(orders) == 1
+
+    async def test_paper_fallback_equity_halt_works(self):
+        # paper 场景：净值恒为 fallback_equity，R2 仍能按已实现亏损触发（核心修复）
+        from src.config.settings import AccountConfig
+        rm = RiskManager(RiskConfig(max_daily_loss_pct=0.04),
+                         AccountConfig(use_ibkr_equity=False, fallback_equity=5000.0))
+        st = _state(day_realized_pnl=-250.0)  # 亏 5% > 4%
+        orders = await _gate(rm, [_sig()], st)
+        assert orders == [] and st.risk_halted is True
 
 
 # ── R3 持仓上限排队 ─────────────────────────────────────────────────────

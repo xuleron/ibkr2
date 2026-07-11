@@ -54,6 +54,7 @@ class RuntimeState:
     pending_queue: list["EntrySignal"] = field(default_factory=list)  # R3 排队信号
     day_start_equity: float = 0.0  # 当日起始净值，R2 计算亏损
     current_equity: float = 0.0  # 最新净值
+    day_realized_pnl: float = 0.0  # 当日已实现盈亏（平仓累计），R2 熔断基于此（paper 也有效）
     streak: int = 0  # >0 连胜笔数，<0 连亏笔数（R7）
     r7_size_mult: float = 1.0  # R7 当前生效的降仓乘数（连胜2笔才恢复到1.0）
     vix: float = 0.0  # 最新 VIX

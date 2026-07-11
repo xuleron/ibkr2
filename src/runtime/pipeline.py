@@ -221,6 +221,7 @@ class TradingPipeline:
             self.state.no_retry_today.clear()
             self.state.risk_halted = False
             self.state.day_start_equity = 0.0  # gate() 会在下次重设
+            self.state.day_realized_pnl = 0.0  # 当日已实现盈亏清零（R2）
             self.state.pre_market_done_date = ""
             self.state.post_market_done_date = ""
 
@@ -567,8 +568,16 @@ class TradingPipeline:
             await self._drain_pending_queue(live_prices)
 
     def _settle_closed(self, pos: Position, exit_price: float) -> None:
-        """结算平仓盈亏，更新连胜/连亏 streak（R7）与 ED 统计."""
+        """结算平仓盈亏，更新连胜/连亏 streak（R7）与 ED 统计.
+
+        幂等：已结算的持仓不重复结算，防手动平仓+崩溃后 sync 双计（R3-P0-3）。
+        """
+        if getattr(pos, "settled", False):
+            LOG.debug("跳过重复结算: %s（已结算）", pos.symbol)
+            return
+        pos.settled = True
         pnl = (exit_price - pos.entry_price) * pos.shares
+        self.state.day_realized_pnl += pnl  # 累计当日已实现盈亏（R2 熔断依据，R3-P0-1）
         win = pnl > 0
         if win:
             self.state.streak = self.state.streak + 1 if self.state.streak >= 0 else 1

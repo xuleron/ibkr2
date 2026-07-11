@@ -79,6 +79,7 @@ class Position:
     scaled_out: bool = False  # 是否已 3R 减仓 50%
     exit_reason: str = ""
     account: str = ""  # 所属 IBKR 账户（隔离 paper/live，防跨账户误平仓）
+    settled: bool = False  # 是否已结算（防手动平仓+崩溃后 sync 双结算 streak）
     meta: dict = field(default_factory=dict)
     opened_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
@@ -96,6 +97,7 @@ class Position:
             "scaled_out": self.scaled_out,
             "exit_reason": self.exit_reason,
             "account": self.account,
+            "settled": self.settled,
             "meta": self.meta,
             "opened_at": self.opened_at,
         }
@@ -115,6 +117,7 @@ class Position:
             scaled_out=bool(d.get("scaled_out", False)),
             exit_reason=d.get("exit_reason", ""),
             account=d.get("account", ""),
+            settled=bool(d.get("settled", False)),
             meta=d.get("meta", {}),
             opened_at=d.get("opened_at", ""),
         )
