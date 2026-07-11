@@ -32,6 +32,8 @@ logs/
 
 # Data (runtime generated, except tracked configs)
 data/*.sqlite
+data/*.sqlite-shm
+data/*.sqlite-wal
 data/*.json
 !data/.gitkeep
 
