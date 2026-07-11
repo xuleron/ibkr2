@@ -294,9 +294,10 @@ loss_pct = (day_start - current) / day_start  # 恒 = 0
 |------|------|
 | `docs/2026-07-11-ibkr2-review-cursor.md` | 第一轮发现 + 开发方回应（历史） |
 | `docs/2026-07-11-ibkr2-review-round2.md` | 第二轮发现 + 34 项修复回填（历史） |
-| **本文** `docs/2026-07-11-ibkr2-review-round3.md` | Round2 修复后复核 + 新发现；**以本文为当前问题清单权威来源** |
+| **本文** `docs/2026-07-11-ibkr2-review-round3.md` | Round2 修复后复核 + 第九节回填（历史） |
+| `docs/2026-07-11-ibkr2-review-round4.md` | Round3 修复独立验证；**当前残留问题以 round4 为准** |
 
-建议后续修复按本文第六节推进，并在关闭每条时回填状态（已修复 / 有意接受 / 延期）。
+> 更新（2026-07-11 晚）：第四轮验证见 `docs/2026-07-11-ibkr2-review-round4.md`。第九节回填大体属实，但 **R3-P0-1 仍半吊子**（`day_realized_pnl` 未持久化）。
 
 ---
 
@@ -307,7 +308,7 @@ Round3 的 4 个 P0 经核实**全部真实成立**（无误判），均已修�
 ### P0（全部已修）
 | 编号 | 状态 | 修复要点 |
 |------|------|---------|
-| R3-P0-1 Paper R2 熔断失效 | ✅ 已修 | R2 改基于当日已实现盈亏 `day_realized_pnl` 相对风控净值，paper 恒定净值下同样触发；`_settle_closed` 累计、跨日清零 |
+| R3-P0-1 Paper R2 熔断失效 | ⚠️ 半吊子（见 round4） | 已实现盈亏可触发（属实）；但 `day_realized_pnl` 未持久化，同日崩溃可解开熔断 |
 | R3-P0-2 ED 跳空价源错位 | ✅ 已修 | `_bar_is_today` 校验末根是否今日：非今日则昨收=[-1]、今开用实时价，无实时价跳过；ACTIVE/BASE `_refresh_active_bars` 盘中刷新当日日线 |
 | R3-P0-3 手动平仓双结算 | ✅ 已修 | Position 加 `settled` 幂等标记；`_settle_closed` 已结算跳过；`/flatten`·`/close` 成功后 `persist_cb` 立即落盘 |
 | R3-P0-4 账户 drop 时序 | ✅ 已修 | 启动独立 connect+resolve+drop（不绑 notify）；`_resolve_account` 成功即 drop；空 account 旧仓在当前账户已知时拒平仓 |
@@ -331,7 +332,9 @@ Round3 的 4 个 P0 经核实**全部真实成立**（无误判），均已修�
 | R3-P1-7 撤单不按账户过滤 | ⏸️ 延期 | 单账户运行无影响；多账户同 Gateway 才需要 |
 | R3-P2-1..8 | ⏸️ 延期 | 时间窗半开区间、碎股类型标注、设计文档暂缓项标注等边界项 |
 
-**结论**：4 个 P0 + 7 个关键 P1 已修，上 paper 前的阻塞项（R2 熔断、ED 价源、手动平仓、账户隔离）全部清除。剩余延期项为低收益/多账户专属/边界，不阻塞 paper 验证。
+**结论（开发方回填）**：4 个 P0 + 7 个关键 P1 已修，上 paper 阻塞项声称已清除。
+
+> **独立验证（round4）**：P0-2/3/4 与关键 P1 ✅ 属实；**P0-1 ⚠️ 半吊子**——`day_realized_pnl` 未入 `save_positions`，同日崩溃后 `gate` 可能清掉 `risk_halted`。详见 `docs/2026-07-11-ibkr2-review-round4.md`。实测 **258 passed**。
 
 ---
 
@@ -340,6 +343,6 @@ Round3 的 4 个 P0 经核实**全部真实成立**（无误判），均已修�
 | 场景 | 建议 |
 |------|------|
 | 连单 / 筛选 / 退出主路径冒烟 | ✅ 可上 paper |
-| 验证 R2 熔断、ED 跳空质量 | ✅ R3-P0-1/2 已修 |
+| 验证 R2 熔断、ED 跳空质量 | ⚠️ P0-2 已修；**P0-1 需先补已实现盈亏持久化**（见 round4） |
 | paper/live 同机或切换账户 | ✅ R3-P0-4 已修（单账户；多账户撤单过滤 R3-P1-7 延期） |
 | 依赖 Telegram 手动平仓 | ✅ R3-P0-3 已修 |
