@@ -54,6 +54,7 @@ class RuntimeState:
     current_equity: float = 0.0  # 最新净值
     streak: int = 0  # >0 连胜笔数，<0 连亏笔数（R7）
     vix: float = 0.0  # 最新 VIX
+    vix_halved: bool = False  # R4 是否已因高 VIX 执行过减半（滞后恢复用）
     risk_halted: bool = False  # R2 熔断标记
     no_retry_today: set[str] = field(default_factory=set)  # 当日下单失败不再重试的标的
     trading_day: str = ""  # 当前交易日 YYYY-MM-DD，跨日重置

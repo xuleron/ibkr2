@@ -36,6 +36,7 @@ risk:
   max_positions: 5              # R3 最大持仓数
   vix_reject: 30.0               # R4 VIX 拒绝阈值
   vix_halve: 40.0                # R4 VIX 强制减半阈值
+  vix_recovery_factor: 0.9       # R4 VIX 减半恢复系数 (回落到 vix_halve×此值 之下才解除)
   max_per_sector: 2             # R6 同行业上限
   losing_streak_3_mult: 0.75     # R7 连亏3笔降仓
   losing_streak_5_mult: 0.5      # R7 连亏5笔降仓

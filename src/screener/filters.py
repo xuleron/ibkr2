@@ -199,6 +199,8 @@ class TrendFollowingScreener:
         """
         import asyncio
 
+        from src.common.aio import safe_create_task
+
         results: list[ScoredCandidate] = []
         total = len(symbols)
         passed_count = 0
@@ -228,7 +230,7 @@ class TrendFollowingScreener:
                     current, total, passed_count,
                 )
 
-        tasks = [asyncio.create_task(_eval_one(s)) for s in symbols]
+        tasks = [safe_create_task(_eval_one(s)) for s in symbols]
         await asyncio.gather(*tasks, return_exceptions=True)
 
         # 按 composite 降序排列

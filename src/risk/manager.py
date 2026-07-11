@@ -161,8 +161,30 @@ class RiskManager:
     # ── R4 VIX 减半（对现有持仓）─────────────────────────────────────
 
     def should_halve_positions(self, state) -> bool:
-        """R4: VIX > vix_halve 时强制减半现有持仓."""
-        return bool(state.vix and state.vix > self.risk.vix_halve)
+        """R4: VIX 首次突破 vix_halve 时触发一次减半.
+
+        用 state.vix_halved 标记防止每轮重复减半：
+        - VIX > vix_halve 且尚未减半 → 触发（返回 True 并置位）
+        - VIX 回落到 vix_halve × vix_recovery_factor 之下 → 解除标记（滞后恢复）
+        - 中间区间 → 维持现状，不重复减半
+        """
+        vix = state.vix
+        if not vix:
+            return False
+
+        recovery_level = self.risk.vix_halve * self.risk.vix_recovery_factor
+        if state.vix_halved:
+            # 已减半：仅在明显回落后解除标记
+            if vix < recovery_level:
+                state.vix_halved = False
+                LOG.info("R4: VIX 回落至 %.1f (< %.1f)，解除减半状态", vix, recovery_level)
+            return False
+
+        # 未减半：突破阈值则触发一次
+        if vix > self.risk.vix_halve:
+            state.vix_halved = True
+            return True
+        return False
 
     # ── R5 大盘方向 ────────────────────────────────────────────────
 

@@ -67,6 +67,9 @@ class RiskConfig(BaseModel):
     # R4: VIX 拒绝/减半阈值
     vix_reject: float = Field(gt=0, default=30.0)
     vix_halve: float = Field(gt=0, default=40.0)
+    # R4: VIX 减半后的恢复系数——VIX 回落到 vix_halve×此系数 之下才解除减半状态
+    # (滞后区间防止在阈值附近反复减半)
+    vix_recovery_factor: float = Field(gt=0, le=1, default=0.9)
     # R6: 同行业最大持仓数
     max_per_sector: int = Field(ge=1, le=20, default=2)
     # R7: 连亏降仓乘数

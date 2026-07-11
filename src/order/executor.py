@@ -55,8 +55,9 @@ class OrderExecutor:
                 return None
 
             for attempt in range(1, _MAX_ATTEMPTS + 1):
-                # 买入向上滑点，提高成交概率
-                limit_price = round(sig.entry_price * (1.0 + self.risk.slippage_pct), 2)
+                # 买入向上滑点，提高成交概率；对齐 IBKR 最小跳动防 Error 110
+                raw_limit = sig.entry_price * (1.0 + self.risk.slippage_pct)
+                limit_price = self._round_to_tick(raw_limit)
                 lmt = LimitOrder("BUY", order.shares, limit_price)
                 trade = ib.placeOrder(contract, lmt)
                 LOG.info("下单 %s BUY x%d @%.2f (第 %d/%d 次)", sym, order.shares, limit_price, attempt, _MAX_ATTEMPTS)
@@ -117,6 +118,10 @@ class OrderExecutor:
                 LOG.warning("平仓失败: %s 无法鉴定合约", sym)
                 return False
 
+            # 先撤该标的所有在途单（止损/限价等），防止与本次市价平仓
+            # 同时成交导致超卖（卖出数量超过实际持仓）
+            await self._cancel_open_orders(ib, sym)
+
             order = MarketOrder("SELL", qty)
             trade = ib.placeOrder(contract, order)
             LOG.info("平仓 %s SELL x%d (%s)", sym, qty, reason)
@@ -174,3 +179,37 @@ class OrderExecutor:
         """取成交均价，无则用限价兜底."""
         avg = getattr(trade.orderStatus, "avgFillPrice", 0) or 0
         return float(avg) if avg > 0 else fallback
+
+    @staticmethod
+    def _round_to_tick(price: float) -> float:
+        """对齐 IBKR 最小价格跳动，防止 Error 110 (价格不符合最小变动单位).
+
+        美股常规规则：>= $1.00 的股票最小跳动 $0.01；< $1.00 的为 $0.0001。
+        """
+        if price >= 1.0:
+            return round(price, 2)
+        return round(price, 4)
+
+    async def _cancel_open_orders(self, ib, symbol: str) -> None:
+        """撤销某标的的全部在途单（成交前状态），用于强平前清场防超卖."""
+        try:
+            open_trades = ib.openTrades()
+        except Exception as e:
+            LOG.debug("获取在途单失败 %s: %s", symbol, e)
+            return
+
+        cancelled = 0
+        for trade in open_trades:
+            try:
+                if trade.contract.symbol.upper() != symbol:
+                    continue
+                status = trade.orderStatus.status
+                if status in ("Filled", "Cancelled", "ApiCancelled", "Inactive"):
+                    continue
+                ib.cancelOrder(trade.order)
+                cancelled += 1
+            except Exception as e:
+                LOG.debug("撤单失败 %s: %s", symbol, e)
+        if cancelled:
+            LOG.info("平仓前撤销 %s 在途单 %d 笔", symbol, cancelled)
+            await asyncio.sleep(1)  # 给 IBKR 一点时间处理撤单

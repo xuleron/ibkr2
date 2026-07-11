@@ -9,6 +9,7 @@ from datetime import date, datetime
 from ib_async import IB, Stock, util
 
 from src.common.errors import IBKRConnectionError, DataFetchError
+from src.common.aio import safe_create_task
 from src.config.settings import ConnectionConfig, DataConfig
 
 LOG = logging.getLogger(__name__)
@@ -214,7 +215,7 @@ async def fetch_daily_bars_batch(
             LOG.info("日线拉取进度: %d/%d (成功: %d, 失败: %d)", completed + failed, total, completed, failed)
 
     # 并发执行所有拉取任务
-    tasks = [asyncio.create_task(_fetch_one(s)) for s in symbols]
+    tasks = [safe_create_task(_fetch_one(s)) for s in symbols]
     await asyncio.gather(*tasks, return_exceptions=True)
 
     LOG.info("日线拉取完成: total=%d success=%d failed=%d", total, completed, failed)
