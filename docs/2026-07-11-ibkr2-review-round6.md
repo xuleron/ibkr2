@@ -17,7 +17,7 @@
 | 类别 | 数量 | 代表性 |
 |------|------|--------|
 | 安全/隔离 | 1 P1 | PDT 出口路径无门控 → 参照 ibkr-ai-quant 07-07事故 |
-| DTR 预扣漏洞 | 1 P1 | `remaining > 1` 不防同轮多开，同次 gate() 可烧光 DTR ✅ 已修 |
+| DTR 预扣漏洞 | 1 P1 | 同日退出门控由 X-P1 兜底，入场侧保持简单 `DTR > 0` ✅ |
 | 逻辑/正确性 | 4 P2 | 候选池积旧(已修)、配置校验缺失(未修) |
 | 性能/效率 | 3 P2-P3 | SQLite连/断、流式订阅、多余RPC |
 | 边界/降级 | 2 P3 | VIX空、yfinance限流 |
@@ -50,7 +50,7 @@ ibkr-ai-quant 项目经历了多次严重事故（PDT 违规、账户冻结、�
 1. `submit_exit` 中若 `position.entry_date == today` 且 `state.day_trades_remaining != PDT_UNLIMITED`，先查 IBKR DTR；DTR=0 时延迟到次日退出
 2. `/flatten` 命令也应在 DTR=0 时保留当日入场仓（持仓过夜，隔日再平）
 
-### X-P2. 入场 DTR 预扣——`remaining > 1` 不防同轮多开（⚠️ 严重漏洞）
+### X-P2. 入场 DTR 预扣——退出门控兜底，入场侧保持简单
 
 **对照项目教训**：ibkr-ai-quant 07-07 同一天烧光 3 次 DTR 配额（07-01 第 1 次 → 07-07 连续 4 次）→ 账户被锁。其中多次是同日多笔新仓同时退出的结果。
 
@@ -109,7 +109,8 @@ day_entries = sum(1 for p in state.positions.values() if p.entry_date == today)
 
 ### P1-1. PDT 出口路径无门控 → 已修（X-P1），见第八节
 
-### P1-2. DTR 预扣 `remaining > 1` 不防同轮多开 → 见 X-P2
+### P1-2. DTR 预扣 `remaining > 1` 不防同轮多开 → 见 X-P2  
+**定论**：同日退出门控由 X-P1（`submit_exit` 检查 DTR）兜底。入场侧保持简单 `DTR > 0`，不做本地预扣——同日入场即退出的概率在趋势追踪系统中足够低，不值得增加复杂性。R2 熔断平仓和手动 `/flatten` 场景由 X-P1 保护。
 
 ---
 
@@ -298,7 +299,7 @@ check_exits → get_bars (每个持仓)
 | # | 经验 | ibkr2 现状 | 优先级 |
 |---|------|-----------|--------|
 | 1 | PDT 出口无门控 → 违规 | ✅ 已修（X-P1：submit_exit 查 DTR，今日入场仓 DTR=0 时延迟退出） | — |
-| 2 | 入场 DTR 预扣不足 → 同日多笔烧光配额 | ✅ 已修：本地计数（今日入场仓数 + 本批信号上限）+ 预留 1 DTR 保底 | — |
+| 2 | 入场 DTR 预扣不足 → 同日多笔烧光配额 | ✅ 评估后简化：入场侧 `DTR > 0` 保底线，同日退出门控由 X-P1（submit_exit 查 DTR）兜底。趋势追踪同日退出概率低，不引入预扣复杂度 | — |
 | 3 | 候选池只增不删 → 信号衰减 | ✅ 已修（P2-2） | — |
 | 4 | 配置语义矛盾 → 异常行为 | 缺 model_validator | P2 |
 | 5 | 持仓时长计算污染 → 误强平 | `_trading_days_held` 用交易日历无污染，但跨月边界可能溢出 | P3 |

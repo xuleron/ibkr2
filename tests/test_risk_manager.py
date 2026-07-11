@@ -306,22 +306,13 @@ class TestPDT:
         with patch.object(RiskManager, "_day_trades_remaining", return_value=2):
             assert await rm.pdt_allows_entry(st) is True
 
-    async def test_one_day_trade_rejects_with_today_entry(self):
-        # X-P2: 已有 1 笔今日入场仓 + DTR=1 → 拒
+    async def test_one_day_trade_allows_simple(self):
+        # X-P2 简化：DTR=1 + 已有今日入场仓 → DTR>0 仍放行
+        # 同日退出门控由 X-P1（submit_exit 检查 DTR=0 时延迟）兜底
         rm = _rm(pdt_enabled=True)
-        st = _state(current_equity=3000.0, positions={
-            "A": Position("A", "TF", 10, 100, 93, "2026-07-08"),
-        })
-        with patch("src.risk.manager.now_et", return_value=SAFE_TIME), \
-             patch.object(RiskManager, "_day_trades_remaining", return_value=1):
-            assert await rm.pdt_allows_entry(st) is False
-
-    async def test_same_batch_signals_consume_dtr(self):
-        # X-P2: DTR=3, 0 已入场, 但本批来了 4 个信号 → 拒
-        rm = _rm(pdt_enabled=True, max_positions=5)
         st = _state(current_equity=3000.0)
-        with patch.object(RiskManager, "_day_trades_remaining", return_value=3):
-            assert await rm.pdt_allows_entry(st, signals_count=4) is False
+        with patch.object(RiskManager, "_day_trades_remaining", return_value=1):
+            assert await rm.pdt_allows_entry(st) is True
 
     async def test_gate_blocks_when_pdt_exhausted(self):
         rm = _rm(pdt_enabled=True)
