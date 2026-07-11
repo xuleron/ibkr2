@@ -61,11 +61,14 @@ class SizedOrder:
 class RiskManager:
     """R1-R8 风控门控."""
 
-    def __init__(self, risk: RiskConfig, account: AccountConfig, account_id: str = "") -> None:
+    def __init__(self, risk: RiskConfig, account: AccountConfig, account_id: str = "",
+                 strategy_budgets: dict | None = None) -> None:
         self.risk = risk
         self.account = account
         # IBKR 账号（一个用户可管多账号；用于净值查询过滤）
         self.account_id = account_id
+        # 策略仓位预算占比（如 {"TF": 0.8, "ED": 0.2}），用于 R1 资金上限分配（R2-P2-4）
+        self.strategy_budgets = strategy_budgets or {}
 
     # ── 主入口 ─────────────────────────────────────────────────────
 
@@ -180,8 +183,9 @@ class RiskManager:
         risk_budget = equity * self.risk.per_trade_pct * size_mult
         shares_by_risk = risk_budget / risk_per_share
 
-        # 资金占用上限
-        cap = min(self.risk.max_position_capital, equity) * size_mult
+        # 资金占用上限：按策略预算占比分配（TF 80% / ED 20%，R2-P2-4）
+        budget_pct = self.strategy_budgets.get(sig.strategy, 1.0)
+        cap = min(self.risk.max_position_capital, equity * budget_pct) * size_mult
         shares_by_capital = cap / sig.entry_price
 
         return int(min(shares_by_risk, shares_by_capital))

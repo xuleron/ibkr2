@@ -88,7 +88,10 @@ async def _run() -> None:
 
     tf_strategy = TrendFollowStrategy(tf_params, cache)
     ed_strategy = EventDrivenStrategy(ed_params, cache, llm, stats)
-    risk = RiskManager(settings.risk, settings.account, settings.connection.account)
+    risk = RiskManager(
+        settings.risk, settings.account, settings.connection.account,
+        strategy_budgets={"TF": tf_params.position_pct, "ED": ed_params.position_pct},
+    )
     executor = OrderExecutor(settings.risk, settings.connection.account)
 
     LOG.info("LLM 可用: %s (provider=%s fallback=%s)", llm.available, settings.llm.provider, settings.llm.fallback_provider)

@@ -97,6 +97,26 @@ def _apply_env_overrides(data: dict[str, Any]) -> None:
         else:
             LOG.warning("LLM_PRIMARY=%r 无法识别，保留 yaml 默认", llm_primary)
 
+    # LLM 模型名 env 覆盖（R2-P2-6）
+    llm_model = os.environ.get("LLM_MODEL", "").strip()
+    if llm_model:
+        _deep_set(data, "llm.model", llm_model)
+
+
+def _apply_paper_risk_linkage(raw: dict) -> None:
+    """paper 模式安全联动（R2-P0-4/P1-12）.
+
+    paper 账户连上后 IBKR 净值常为 ~$1M，会让 R1/R2 以百万为基数，与"实盘 $5k
+    风控"严重偏离。因此 paper 模式下、且用户未显式配置 account.use_ibkr_equity 时，
+    自动置为 false，改用 fallback_equity 作风控基数。
+    """
+    mode = str(raw.get("connection", {}).get("mode", "paper"))
+    account = raw.get("account")
+    user_set = isinstance(account, dict) and "use_ibkr_equity" in account
+    if mode == "paper" and not user_set:
+        raw.setdefault("account", {})["use_ibkr_equity"] = False
+        LOG.info("paper 模式：自动关闭 use_ibkr_equity，风控基数用 fallback_equity")
+
 
 def load_settings() -> Settings:
     """加载并校验全部配置.
@@ -105,6 +125,7 @@ def load_settings() -> Settings:
     """
     raw = _load_yaml("settings.yaml")
     _apply_env_overrides(raw)
+    _apply_paper_risk_linkage(raw)
     settings = Settings(**raw)
     LOG.info("配置加载完成: mode=%s host=%s port=%s", settings.connection.mode, settings.connection.host, settings.connection.port)
     return settings

@@ -33,7 +33,7 @@ class UniverseConfig(BaseModel):
     """股票宇宙配置."""
 
     provider: Literal["wikipedia"] = "wikipedia"
-    cache_daily: bool = True
+    # 注：宇宙缓存按日期在 universe.py 内部管理，无需额外开关
 
 
 class LogsConfig(BaseModel):
