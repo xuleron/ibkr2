@@ -11,8 +11,11 @@ from src.config.settings import LogsConfig
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# 抑制 ib_async 的 DEBUG 噪声
-logging.getLogger("ib_async").setLevel(logging.WARNING)
+# 抑制第三方库的高频噪声
+# - ib_async: DEBUG 级行情/持仓推送刷屏
+# - httpx/httpcore: 每次 HTTP 请求（含 Telegram long-poll getUpdates，每25秒一条）
+for _noisy in ("ib_async", "httpx", "httpcore"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 
 
 def setup_logging(config: LogsConfig) -> None:
@@ -36,7 +39,9 @@ def setup_logging(config: LogsConfig) -> None:
         _setup_text_logging(root, level, log_dir)
 
     root.info("日志系统初始化完成: level=%s dir=%s", config.level, log_dir)
-    logging.getLogger("ib_async").setLevel(logging.WARNING)
+    # 重新压制第三方库噪声（root.setLevel 后需再设一次）
+    for _noisy in ("ib_async", "httpx", "httpcore"):
+        logging.getLogger(_noisy).setLevel(logging.WARNING)
 
 
 def _setup_text_logging(root: logging.Logger, level: int, log_dir: Path) -> None:
