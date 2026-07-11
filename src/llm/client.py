@@ -91,49 +91,6 @@ class LLMClient:
         LOG.info("LLM 判断不可用，%s 回退 NEUTRAL", symbol)
         return "NEUTRAL", ""
 
-    async def _judge_earnings_impact_legacy(
-        self,
-        symbol: str,
-        headline: str,
-        summary: str,
-        price_direction: str,
-    ) -> str:
-        """判断财报对股价的方向影响.
-
-        Args:
-            symbol: 股票代码
-            headline: 财报标题
-            summary: 财报摘要
-            price_direction: 跳空方向 "UP" / "DOWN"
-
-        Returns:
-            "POSITIVE" / "NEGATIVE" / "NEUTRAL"
-            任何失败/超时/未配置 → "NEUTRAL"（放行到纯价格信号）
-        """
-        if not self.config.enabled or not self.available:
-            return "NEUTRAL"
-
-        prompt = (
-            f"股票代码: {symbol}\n"
-            f"开盘跳空方向: {price_direction}\n"
-            f"财报标题: {headline}\n"
-            f"财报摘要: {summary}\n\n"
-            f"该财报对股价的方向性影响是？只回答 POSITIVE / NEGATIVE / NEUTRAL。"
-        )
-
-        # 主 provider
-        result = await self._try_provider(self.primary, prompt, symbol)
-        if result is not None:
-            return result
-
-        # fallback provider
-        result = await self._try_provider(self.fallback, prompt, symbol)
-        if result is not None:
-            return result
-
-        LOG.info("LLM 判断不可用，%s 回退 NEUTRAL", symbol)
-        return "NEUTRAL"
-
     async def _try_provider(
         self, provider: BaseProvider | None, prompt: str, symbol: str
     ) -> str | None:

@@ -63,8 +63,13 @@ class CandidatePool:
                 self.candidates[sym] = cand
                 added += 1
 
-        # 清理：移除已不在候选池且不在观察列表的超旧候选（超过 7 天未扫描）
-        # Phase 2 不做主动清理，由 Phase 4 管线管理生命周期
+        # P2-3: 移除不再出现在扫描结果中的旧候选（防止池子膨胀到全 S&P 500）
+        scanned_symbols = {c.symbol.upper() for c in scanned}
+        expired = [sym for sym in list(self.candidates) if sym not in scanned_symbols]
+        for sym in expired:
+            self.candidates.pop(sym)
+        if expired:
+            LOG.info("候选池清理: 移除 %d 个过期候选 (剩余 %d)", len(expired), len(self.candidates))
 
         LOG.info(
             "候选池更新: total=%d added=%d watchlist=%d",

@@ -154,7 +154,7 @@ class OrderExecutor:
 
             # 先撤该标的所有在途单（止损/限价等），防止与本次市价平仓
             # 同时成交导致超卖（卖出数量超过实际持仓）
-            await self._cancel_open_orders(ib, sym)
+            await self._cancel_open_orders(ib, sym, state)
 
             order = MarketOrder("SELL", qty)
             if cur_acct:
@@ -337,7 +337,7 @@ class OrderExecutor:
             return round(price, 2)
         return round(price, 4)
 
-    async def _cancel_open_orders(self, ib, symbol: str) -> None:
+    async def _cancel_open_orders(self, ib, symbol: str, state=None) -> None:
         """撤销某标的的全部在途单（成交前状态），用于强平前清场防超卖."""
         try:
             open_trades = ib.openTrades()
@@ -345,10 +345,14 @@ class OrderExecutor:
             LOG.debug("获取在途单失败 %s: %s", symbol, e)
             return
 
+        _acct = self._acct(state) if state else ""
         cancelled = 0
         for trade in open_trades:
             try:
                 if trade.contract.symbol.upper() != symbol:
+                    continue
+                # P1-1: 多账号同 Gateway 时只撤销本账户在途单
+                if _acct and getattr(trade.order, "account", "") not in ("", _acct):
                     continue
                 status = trade.orderStatus.status
                 if status in ("Filled", "Cancelled", "ApiCancelled", "Inactive"):

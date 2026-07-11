@@ -208,7 +208,7 @@ class RiskManager:
         fallback_equity）下同样有效（R3-P0-1）：
           亏损比 = -day_realized_pnl / 风控净值 ≥ max_daily_loss_pct → 熔断
         """
-        base = state.current_equity or state.day_start_equity
+        base = state.day_start_equity
         if base <= 0:
             return False
         realized = getattr(state, "day_realized_pnl", 0.0)
