@@ -45,17 +45,17 @@ class TestSummary:
     async def test_contains_key_fields(self):
         st = _state(positions={"AAPL": Position("AAPL", "TF", 14, 100.0, 93.0, "2026-07-08")})
         text = await build_status_summary(st, _risk())
-        assert "Account" in text and "Positions (1)" in text and "AAPL" in text
-        assert "Net liquidation: $5,000.00" in text
+        assert "账户" in text and "持仓（1 个）" in text and "AAPL" in text
+        assert "净值: $5,000.00" in text
 
     async def test_no_positions(self):
         text = await build_status_summary(_state(), _risk())
-        assert "Positions (0)" in text
+        assert "持仓（0 个）" in text
 
     async def test_flags_shown(self):
         st = _state(paused=True, risk_halted=True)
         text = await build_status_summary(st, _risk())
-        assert "PAUSED" in text and "R2-HALTED" in text
+        assert "已暂停" in text and "R2熔断" in text
 
     async def test_does_not_raise_on_bad_state(self):
         # 缺字段也不应抛异常
@@ -76,7 +76,7 @@ class TestDispatch:
 
     async def test_status(self):
         out = await self._cl().dispatch("/status")
-        assert "Account" in out
+        assert "账户" in out
 
     async def test_help(self):
         out = await self._cl().dispatch("/help")
@@ -129,7 +129,7 @@ class TestDispatch:
     async def test_command_with_bot_suffix(self):
         # /status@MyBot 也应识别
         out = await self._cl().dispatch("/status@ibkr2bot")
-        assert "Account" in out
+        assert "账户" in out
 
 
 # ── 安全 / 启动门控 ─────────────────────────────────────────────────────
