@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from src.config.settings import AccountConfig, RiskConfig
-from src.risk.manager import PDT_UNLIMITED, RiskManager, SizedOrder, _parse_day_trades_remaining
+from src.risk.manager import HIGH_BETA_SECTORS, PDT_UNLIMITED, RiskManager, SizedOrder, _parse_day_trades_remaining
 from src.runtime.state import RuntimeState
 from src.strategy.base import EntrySignal, Position
 from tests.conftest import make_ohlcv
@@ -197,6 +197,32 @@ class TestR6Sector:
         rm = _rm(max_per_sector=2)
         st = _state(sector_map={})  # 无行业数据 → 降级放行
         sigs = [_sig(symbol=s, score=100 - i) for i, s in enumerate(["A", "B", "C"])]
+        orders = await _gate(rm, sigs, st)
+        assert len(orders) == 3
+
+
+# ── Beta 簇上限 ──────────────────────────────────────────────────────────
+
+
+class TestBetaCluster:
+    async def test_limits_high_beta_to_3(self):
+        # 4 个不同高 beta 行业的信号 → gate 只放行 3 个
+        rm = _rm(max_positions=5)
+        sector_map = {"AAPL": "Information Technology", "AMZN": "Consumer Discretionary",
+                       "XOM": "Energy", "JPM": "Financials", "JNJ": "Healthcare"}
+        st = _state(sector_map=sector_map)
+        sigs = [_sig(symbol="AAPL"), _sig(symbol="AMZN"), _sig(symbol="XOM"),
+                _sig(symbol="JPM"), _sig(symbol="JNJ")]
+        orders = await _gate(rm, sigs, st)
+        assert len(orders) == 4  # 3 high-beta + 1 defense (JNJ Healthcare)
+        assert "JPM" not in {o.signal.symbol for o in orders}  # 第 4 个高 beta 被拒
+
+    async def test_fourth_high_beta_rejected(self):
+        rm = _rm(max_positions=5)
+        sector_map = {"A": "Information Technology", "B": "Consumer Discretionary",
+                       "C": "Energy", "D": "Financials"}
+        st = _state(sector_map=sector_map)
+        sigs = [_sig(symbol="A"), _sig(symbol="B"), _sig(symbol="C"), _sig(symbol="D")]
         orders = await _gate(rm, sigs, st)
         assert len(orders) == 3
 

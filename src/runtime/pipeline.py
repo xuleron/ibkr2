@@ -903,6 +903,8 @@ class TradingPipeline:
         if vix > 0:
             self.state.vix = vix
             LOG.info("VIX = %.1f", vix)
+        elif self.state.vix > 0:
+            pass  # 保留上次已知 VIX（双断连降级，FIX-16）
 
     async def _rescan(self) -> None:
         """全市场重扫，发现新趋势票，并刷新财报窗口."""

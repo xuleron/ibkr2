@@ -219,3 +219,74 @@ class TestEdSnapshotBarDate:
         p = self._pipe_with_cache(df)
         snaps = await p._build_ed_snapshots(["AAPL"], {})  # 无实时价
         assert "AAPL" not in snaps
+
+
+# ── Pipeline 方法测试（批次 5） ──────────────────────────────────────────
+
+
+class TestOpenPosition:
+    async def test_stores_position(self):
+        from src.risk.manager import SizedOrder
+        from src.strategy.base import EntrySignal, Position
+
+        p = _MiniPipeline.make()
+        p.ed = type("_ed", (), {"stats": type("_s", (), {"record_entry": lambda self, **kw: None})()})()
+
+        class _Ex:
+            async def submit_entry(self, order, state):
+                return Position("AAPL", "TF", 10, 100.0, 93.0, "2026-07-08")
+        p.executor = _Ex()
+
+        order = SizedOrder(signal=EntrySignal("AAPL", "TF", 100.0, 93.0), shares=10, adjusted_stop=93.0)
+        pos = await p._open_position(order)
+        assert pos is not None and p.state.positions["AAPL"] is pos
+        assert pos.shares == 10 and pos.stop_price == 93.0
+
+    async def test_returns_none_on_failure(self):
+        from src.risk.manager import SizedOrder
+        from src.strategy.base import EntrySignal
+
+        p = _MiniPipeline.make()
+        p.ed = type("_ed", (), {"stats": type("_s", (), {"record_entry": lambda self, **kw: None})()})()
+        p.ed = type("_ed", (), {"stats": type("_s", (), {"record_entry": lambda self, **kw: None})()})()
+
+        class _Ex:
+            async def submit_entry(self, order, state):
+                return None
+        p.executor = _Ex()
+
+        order = SizedOrder(signal=EntrySignal("AAPL", "TF", 100.0, 93.0), shares=10, adjusted_stop=93.0)
+        assert await p._open_position(order) is None
+        assert "AAPL" not in p.state.positions
+
+
+class TestEvaluateAndExecute:
+    async def test_paused_skips_evaluation(self):
+        p = _MiniPipeline.make()
+        p.state.paused = True
+
+        class _Tf:
+            async def evaluate(self, pool, held, live_prices=None):
+                raise AssertionError("不应在暂停时调用")
+        p.tf = _Tf()
+        p.ed = type("_ed", (), {"evaluate": lambda self, snaps, held, earnings: []})()
+
+        await p._evaluate_and_execute({}, True)
+
+    async def test_no_signals_returns_early(self):
+        p = _MiniPipeline.make()
+
+        class _Tf:
+            async def evaluate(self, pool, held, live_prices=None):
+                return []
+        p.tf = _Tf()
+        p.ed = type("_ed", (), {"evaluate": lambda self, snaps, held, earnings: []})()
+
+        await p._evaluate_and_execute({}, True)  # 不应抛异常
+
+
+class TestRescan:
+    async def test_no_universe_returns_early(self):
+        p = _MiniPipeline.make()
+        p.state.universe = []
+        await p._rescan()  # 不应抛异常

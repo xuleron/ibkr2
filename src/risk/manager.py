@@ -21,6 +21,12 @@ LOG = logging.getLogger(__name__)
 # 无 PDT 限制的哨兵值（IBKR 返回 -1 时）
 PDT_UNLIMITED = 999
 
+# 高 beta 行业簇（2020-2025 相关系数 r≥0.72），合计最多 3 个仓位（批次5）
+HIGH_BETA_SECTORS = {
+    "Information Technology", "Consumer Discretionary",
+    "Energy", "Financials",
+}
+
 
 def _parse_day_trades_remaining(value: object) -> int | None:
     """解析 IBKR DayTradesRemaining 字段.
@@ -156,6 +162,12 @@ class RiskManager:
             if sector:
                 if sector_counts.get(sector, 0) >= self.risk_config.max_per_sector:
                     LOG.info("R6: 行业 %s 已达上限 %d，拒绝 %s", sector, self.risk_config.max_per_sector, sym)
+                    continue
+            # Beta 簇上限：高 beta 行业合计不超过 3/5，防板块共振
+            if sector in HIGH_BETA_SECTORS:
+                hb_count = sum(1 for s in sector_counts if s in HIGH_BETA_SECTORS)
+                if hb_count >= 3:
+                    LOG.info("Beta簇: 高beta行业已达上限 3，拒绝 %s", sym)
                     continue
 
             # ED 趋势反向减半（信号 meta 里的 size_mult）

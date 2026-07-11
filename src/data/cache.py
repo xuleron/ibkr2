@@ -53,58 +53,54 @@ class DailyBarCache:
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn: sqlite3.Connection | None = None  # 惰性连接（FIX-16）
 
-    # ── 内部同步方法 (在 to_thread 中执行) ──────────────────────────────
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        return conn
+    def _get_conn(self) -> sqlite3.Connection:
+        """获取或创建 SQLite 连接（惰性，进程生命周期内复用）."""
+        if self._conn is None:
+            conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            self._conn = conn
+        return self._conn
 
     def _init_schema(self) -> None:
-        conn = self._connect()
-        try:
-            conn.execute(CREATE_TABLE_SQL)
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_daily_bars_symbol ON daily_bars(symbol)")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_daily_bars_date ON daily_bars(date)")
-            conn.execute(CREATE_META_TABLE_SQL)
-            conn.commit()
-        finally:
-            conn.close()
+        conn = self._get_conn()
+        conn.execute(CREATE_TABLE_SQL)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_daily_bars_symbol ON daily_bars(symbol)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_daily_bars_date ON daily_bars(date)")
+        conn.execute(CREATE_META_TABLE_SQL)
+        conn.commit()
 
     def _store_bars(self, symbol: str, records: list[dict], source: str) -> int:
         """存储单只股票的日线数据，返回写入行数."""
         if not records:
             return 0
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        conn = self._connect()
-        try:
-            count = 0
-            for rec in records:
-                try:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO daily_bars (symbol, date, open, high, low, close, volume, source, cached_at) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (
-                            symbol.upper(),
-                            rec["date"],
-                            float(rec["open"]),
-                            float(rec["high"]),
-                            float(rec["low"]),
-                            float(rec["close"]),
-                            int(rec["volume"]),
-                            source,
-                            now_iso,
-                        ),
-                    )
-                    count += 1
-                except Exception:
-                    LOG.warning("缓存写入失败: symbol=%s row=%s", symbol, rec.get("date", "?"))
-            conn.commit()
-            return count
-        finally:
-            conn.close()
+        conn = self._get_conn()
+        count = 0
+        for rec in records:
+            try:
+                conn.execute(
+                    "INSERT OR REPLACE INTO daily_bars (symbol, date, open, high, low, close, volume, source, cached_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        symbol.upper(),
+                        rec["date"],
+                        float(rec["open"]),
+                        float(rec["high"]),
+                        float(rec["low"]),
+                        float(rec["close"]),
+                        int(rec["volume"]),
+                        source,
+                        now_iso,
+                    ),
+                )
+                count += 1
+            except Exception:
+                LOG.warning("缓存写入失败: symbol=%s row=%s", symbol, rec.get("date", "?"))
+        conn.commit()
+        return count
 
     def _store_bars_batch(self, bars_map: dict[str, list[dict]], source: str) -> int:
         """批量存储，返回总写入行数."""
@@ -115,104 +111,83 @@ class DailyBarCache:
 
     def _get_bars(self, symbol: str, lookback_days: int = 365) -> pd.DataFrame | None:
         """从缓存读取日线数据."""
-        conn = self._connect()
-        try:
-            df = pd.read_sql_query(
-                "SELECT date, open, high, low, close, volume, source "
-                "FROM daily_bars WHERE symbol = ? "
-                "ORDER BY date DESC LIMIT ?",
-                conn,
-                params=(symbol.upper(), lookback_days),
-            )
-            if df.empty:
-                return None
-            df["date"] = pd.to_datetime(df["date"])
-            df = df.set_index("date").sort_index()
-            return df
-        finally:
-            conn.close()
+        conn = self._get_conn()
+        df = pd.read_sql_query(
+            "SELECT date, open, high, low, close, volume, source "
+            "FROM daily_bars WHERE symbol = ? "
+            "ORDER BY date DESC LIMIT ?",
+            conn,
+            params=(symbol.upper(), lookback_days),
+        )
+        if df.empty:
+            return None
+        df["date"] = pd.to_datetime(df["date"])
+        df = df.set_index("date").sort_index()
+        return df
 
     def _get_latest_date(self, symbol: str) -> str | None:
         """获取某股票最新缓存日期."""
-        conn = self._connect()
-        try:
-            row = conn.execute(
-                "SELECT MAX(date) FROM daily_bars WHERE symbol = ?",
-                (symbol.upper(),),
-            ).fetchone()
-            return row[0] if row and row[0] else None
-        finally:
-            conn.close()
+        conn = self._get_conn()
+        row = conn.execute(
+            "SELECT MAX(date) FROM daily_bars WHERE symbol = ?",
+            (symbol.upper(),),
+        ).fetchone()
+        return row[0] if row and row[0] else None
 
     def _is_fresh(self, symbol: str, target_date: str) -> bool:
         """检查某股票在指定日期是否有缓存."""
-        conn = self._connect()
-        try:
-            row = conn.execute(
-                "SELECT 1 FROM daily_bars WHERE symbol = ? AND date = ?",
-                (symbol.upper(), target_date),
-            ).fetchone()
-            return row is not None
-        finally:
-            conn.close()
+        conn = self._get_conn()
+        row = conn.execute(
+            "SELECT 1 FROM daily_bars WHERE symbol = ? AND date = ?",
+            (symbol.upper(), target_date),
+        ).fetchone()
+        return row is not None
 
     def _get_all_symbols(self) -> list[str]:
         """获取缓存中所有股票代码."""
-        conn = self._connect()
-        try:
-            rows = conn.execute(
-                "SELECT DISTINCT symbol FROM daily_bars ORDER BY symbol"
-            ).fetchall()
-            return [r[0] for r in rows]
-        finally:
-            conn.close()
+        conn = self._get_conn()
+        rows = conn.execute(
+            "SELECT DISTINCT symbol FROM daily_bars ORDER BY symbol"
+        ).fetchall()
+        return [r[0] for r in rows]
 
     def _get_cache_stats(self) -> dict:
         """获取缓存统计信息."""
-        conn = self._connect()
-        try:
-            total_symbols = conn.execute(
-                "SELECT COUNT(DISTINCT symbol) FROM daily_bars"
-            ).fetchone()[0]
-            total_bars = conn.execute(
-                "SELECT COUNT(*) FROM daily_bars"
-            ).fetchone()[0]
-            date_range = conn.execute(
-                "SELECT MIN(date), MAX(date) FROM daily_bars"
-            ).fetchone()
-            sources = conn.execute(
-                "SELECT source, COUNT(*) FROM daily_bars GROUP BY source"
-            ).fetchall()
-            return {
-                "total_symbols": total_symbols,
-                "total_bars": total_bars,
-                "date_min": date_range[0] if date_range else None,
-                "date_max": date_range[1] if date_range else None,
-                "sources": {r[0]: r[1] for r in sources},
-            }
-        finally:
-            conn.close()
+        conn = self._get_conn()
+        total_symbols = conn.execute(
+            "SELECT COUNT(DISTINCT symbol) FROM daily_bars"
+        ).fetchone()[0]
+        total_bars = conn.execute(
+            "SELECT COUNT(*) FROM daily_bars"
+        ).fetchone()[0]
+        date_range = conn.execute(
+            "SELECT MIN(date), MAX(date) FROM daily_bars"
+        ).fetchone()
+        sources = conn.execute(
+            "SELECT source, COUNT(*) FROM daily_bars GROUP BY source"
+        ).fetchall()
+        return {
+            "total_symbols": total_symbols,
+            "total_bars": total_bars,
+            "date_min": date_range[0] if date_range else None,
+            "date_max": date_range[1] if date_range else None,
+            "sources": {r[0]: r[1] for r in sources},
+        }
 
     def _set_metadata(self, key: str, value: str) -> None:
-        conn = self._connect()
-        try:
-            conn.execute(
-                "INSERT OR REPLACE INTO cache_metadata (key, value) VALUES (?, ?)",
-                (key, value),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        conn = self._get_conn()
+        conn.execute(
+            "INSERT OR REPLACE INTO cache_metadata (key, value) VALUES (?, ?)",
+            (key, value),
+        )
+        conn.commit()
 
     def _get_metadata(self, key: str) -> str | None:
-        conn = self._connect()
-        try:
-            row = conn.execute(
-                "SELECT value FROM cache_metadata WHERE key = ?", (key,)
-            ).fetchone()
-            return row[0] if row else None
-        finally:
-            conn.close()
+        conn = self._get_conn()
+        row = conn.execute(
+            "SELECT value FROM cache_metadata WHERE key = ?", (key,)
+        ).fetchone()
+        return row[0] if row else None
 
     # ── 异步接口 ──────────────────────────────────────────────────────
 
