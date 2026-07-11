@@ -137,6 +137,27 @@ class TestEventExit:
         pos = Position("AAPL", "TF", 10, 100.0, 95.0, "2026-07-08")
         assert await ed.check_exits({"AAPL": pos}, {"AAPL": 90.0}, {"AAPL": 5}) == []
 
+    async def test_stop_falls_back_to_cached_close(self, tmp_path):
+        # 无 live price 时应回退缓存收盘价检查止损（修复：ED-4）
+        import numpy as np
+        df = make_ohlcv(np.array([100.0] * 4 + [94.0]))  # 最后收盘 94 < 止损 95
+        ed = _ed(FakeCache(default=df), StubLLM(), _stats(tmp_path))
+        pos = Position("AAPL", "ED", 10, 100.0, 95.0, "2026-07-08")
+        decisions = await ed.check_exits({"AAPL": pos}, live_prices={}, trading_days_held={"AAPL": 1})
+        assert len(decisions) == 1 and "止损" in decisions[0].reason
+
+
+class TestEarningsDateMeta:
+    async def test_earnings_date_in_signal_meta(self, tmp_path):
+        # 修复 ED-6：earnings_date 必须写入 meta，避免统计配对错位
+        import numpy as np
+        df = make_ohlcv(np.linspace(80, 120, 60))
+        ed = _ed(FakeCache(default=df), StubLLM("POSITIVE"), _stats(tmp_path))
+        snap = MarketSnapshot("AAPL", prev_close=100.0, today_open=102.0,
+                              current_price=103.0, earnings_date="2026-07-08")
+        sigs = await ed.evaluate({"AAPL": snap}, set(), ["AAPL"])
+        assert sigs[0].meta["earnings_date"] == "2026-07-08"
+
 
 # ── 统计追踪 ────────────────────────────────────────────────────────────
 

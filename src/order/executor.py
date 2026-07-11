@@ -131,8 +131,10 @@ class OrderExecutor:
                 order.account = self.account_id
             trade = ib.placeOrder(contract, order)
             LOG.info("平仓 %s SELL x%d (%s)", sym, qty, reason)
-            await self._await_fill(trade, wait_sec=_FILL_WAIT_SEC)
-            return True
+            filled = await self._await_fill(trade, wait_sec=_FILL_WAIT_SEC)
+            if not filled:
+                LOG.warning("平仓未确认成交 %s x%d (%s)", sym, qty, reason)
+            return filled
         except Exception as e:
             LOG.error("平仓异常 %s: %s", sym, e)
             return False

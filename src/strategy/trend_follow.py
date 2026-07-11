@@ -154,8 +154,9 @@ class TrendFollowStrategy(Strategy):
         sma50 = self._last_valid(sma50_series)
         sma200 = self._last_valid(sma200_series)
 
-        # 更新最高价水位
-        if price > pos.high_water_mark:
+        # 更新最高价水位（先判断本次是否创新高，供移动止损用）
+        made_new_high = price > pos.high_water_mark
+        if made_new_high:
             pos.high_water_mark = price
 
         # 1. 固定止损（含移动止损上移后的 stop_price）
@@ -191,7 +192,7 @@ class TrendFollowStrategy(Strategy):
                                         exit_shares=half, kind="PARTIAL")
 
         # 6. 移动止损：创新高后，止损上移到 SMA20（只上移不下移）
-        if sma20 and sma20 > pos.stop_price and price > pos.entry_price:
+        if made_new_high and sma20 and sma20 > pos.stop_price and price > pos.entry_price:
             new_stop = round(sma20, 2)
             return ExitDecision(position=pos, reason=f"移动止损上移到SMA20={new_stop:.2f}",
                                 exit_shares=0, kind="TRAIL", new_stop=new_stop)

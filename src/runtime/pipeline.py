@@ -156,7 +156,8 @@ class TradingPipeline:
             self.state.connected = True
             return
         try:
-            await self.conn_mgr.connect()
+            # 指数退避重连（5s/15s/30s/60s/120s）
+            await self.conn_mgr.connect_with_retry()
             self.state.connected = True
             LOG.info("✓ IBKR 重连成功")
             self._notify("system", "🔌 IBKR 重连成功")
@@ -190,6 +191,7 @@ class TradingPipeline:
         await self._refresh_market_data(symbols)
 
         # 3. 全市场扫描 → 候选池
+        scan_ok = False
         try:
             candidates, spy_df = await scan_universe(symbols, self.cache, self.screener_config)
             pool = self.state.candidate_pool or CandidatePool()
@@ -198,6 +200,7 @@ class TradingPipeline:
             self.state.spy_df = spy_df
             pool.save(self.pool_path)
             LOG.info("候选池: %d 只", len(pool.candidates))
+            scan_ok = True
         except Exception:
             LOG.exception("全市场扫描失败")
 
@@ -213,8 +216,12 @@ class TradingPipeline:
         # 5. VIX
         await self._refresh_vix()
 
-        self.state.pre_market_done_date = today
-        LOG.info("PRE_MARKET 完成")
+        # 扫描失败则不标记完成，下一轮 ACTIVE 会重试盘前（避免整日无候选池）
+        if scan_ok:
+            self.state.pre_market_done_date = today
+            LOG.info("PRE_MARKET 完成")
+        else:
+            LOG.warning("PRE_MARKET 扫描失败，未标记完成，将在下一轮重试")
         LOG.info("=" * 50)
 
     async def _refresh_market_data(self, symbols: list[str]) -> None:
@@ -299,10 +306,27 @@ class TradingPipeline:
     async def _base_window_cycle(self) -> None:
         """午后建仓窗口（默认每 300s）。14:00 后不接受新 ED 入场."""
         await self._ensure_connected()
+        # 崩溃/午后启动补跑盘前，避免 universe/候选池/财报为空
+        if self.state.pre_market_done_date != now_et().strftime("%Y-%m-%d"):
+            await self._pre_market()
+
         await self.executor.sync_positions(self.state)
 
         live_prices = await self._get_live_prices(self._active_symbols())
+
+        # 候选池重校验（与 ACTIVE 一致）
+        pool: CandidatePool | None = self.state.candidate_pool
+        if pool is not None:
+            sma50_map, prev_close_map = await self._sma50_and_prevclose(list(pool.candidates.keys()))
+            pool.revalidate(live_prices, sma50_map, prev_close_map)
+
         await self._process_exits(live_prices)
+
+        # VIX 刷新 + R4 减半（午后波动同样需要防护）
+        await self._refresh_vix()
+        if self.risk.should_halve_positions(self.state):
+            await self._halve_positions()
+
         # BASE_WINDOW 不接受新事件驱动入场（设计 §3.3）
         await self._evaluate_and_execute(live_prices, allow_ed=False)
 
@@ -346,11 +370,11 @@ class TradingPipeline:
                     "trades",
                     f"🟢 建仓 {pos.symbol} [{pos.strategy}] x{pos.shares} @{pos.entry_price:.2f} 止损{pos.stop_price:.2f}",
                 )
-                # ED 建仓时记录统计
+                # ED 建仓时记录统计（earnings_date 从 meta 取，与退出配对一致）
                 if pos.strategy == "ED":
                     self.ed.stats.record_entry(
                         symbol=pos.symbol,
-                        earnings_date=self.state.trading_day,
+                        earnings_date=pos.meta.get("earnings_date") or self.state.trading_day,
                         llm_judgment=pos.meta.get("llm_judgment", "NEUTRAL"),
                         llm_provider=pos.meta.get("llm_provider", ""),
                         price_day1=pos.entry_price,
@@ -403,6 +427,8 @@ class TradingPipeline:
             self.state.streak = self.state.streak + 1 if self.state.streak >= 0 else 1
         else:
             self.state.streak = self.state.streak - 1 if self.state.streak <= 0 else -1
+        # 更新 R7 降仓乘数（连胜 2 笔才恢复，迟滞）
+        self.risk._update_streak_multiplier(self.state)
         LOG.info("平仓结算 %s pnl=%.2f streak=%d", pos.symbol, pnl, self.state.streak)
         emoji = "✅" if win else "🔴"
         self._notify(
@@ -414,7 +440,12 @@ class TradingPipeline:
             self.ed.stats.record_exit(pos.symbol, pos.meta.get("earnings_date", self.state.trading_day), exit_price)
 
     async def _drain_pending_queue(self, live_prices: dict[str, float]) -> None:
-        """持仓有空位时，放行排队中的信号."""
+        """持仓有空位时，放行排队中的信号.
+
+        gate() 内部会把 R3 超限的信号重新推入 pending_queue；此处对本次未能
+        成交、且未被 gate 重新入队的信号做回补，避免全局拒绝（R2/R5/R8）时
+        排队信号被永久丢弃。
+        """
         if not self.state.pending_queue:
             return
         if len(self.state.positions) >= self.risk.risk.max_positions:
@@ -422,10 +453,17 @@ class TradingPipeline:
         queued = self.state.pending_queue
         self.state.pending_queue = []
         orders = await self.risk.gate(queued, self.state)
+        executed: set[str] = set()
         for order in orders:
             pos = await self.executor.submit_entry(order, self.state)
             if pos is not None:
                 self.state.positions[pos.symbol] = pos
+                executed.add(order.signal.symbol)
+        # 回补：既未成交、也未被 gate 重新入队的信号，放回队列等待下轮
+        requeued = {s.symbol for s in self.state.pending_queue}
+        for sig in queued:
+            if sig.symbol not in executed and sig.symbol not in requeued:
+                self.state.pending_queue.append(sig)
 
     async def _halve_positions(self) -> None:
         """R4: VIX 过高，现有持仓各减半."""
@@ -435,8 +473,11 @@ class TradingPipeline:
             half = pos.shares // 2
             if half >= 1:
                 ok = await self.executor.submit_exit(pos, "R4-VIX减半", self.state, exit_shares=half)
-                if ok or not self.state.connected:
+                # 仅在确认成交后才减本地股数；dry-run/未成交不虚减，避免持仓失真
+                if ok:
                     pos.shares -= half
+        if self.state.positions:
+            self.state.save_positions(self.positions_path)
 
     # ── 数据辅助 ──────────────────────────────────────────────────
 
@@ -455,17 +496,18 @@ class TradingPipeline:
             return prices
 
         if self.state.connected and self.state.ib is not None:
+            contracts = {}
             try:
                 from ib_async import Stock
 
                 ib = self.state.ib
                 for sym in symbols:
                     contract = Stock(sym, "SMART", "USD")
+                    contracts[sym] = contract
                     ib.reqMktData(contract, "", False, False)
                     prices[sym] = 0.0  # 占位，稍后填充
                 await asyncio.sleep(2)  # 等待 tick 回填
-                for sym in symbols:
-                    contract = Stock(sym, "SMART", "USD")
+                for sym, contract in contracts.items():
                     ticker = ib.ticker(contract)
                     if ticker is not None:
                         px = ticker.marketPrice()
@@ -473,6 +515,13 @@ class TradingPipeline:
                             prices[sym] = float(px)
             except Exception as e:
                 LOG.debug("实时价格获取失败，用缓存兜底: %s", e)
+            finally:
+                # 取消订阅，避免快照请求累积泄漏
+                for contract in contracts.values():
+                    try:
+                        self.state.ib.cancelMktData(contract)
+                    except Exception:
+                        pass
 
         # 缺失的用缓存最后收盘价
         for sym in symbols:
@@ -497,7 +546,8 @@ class TradingPipeline:
             s50 = sma(df["close"], 50).dropna()
             if not s50.empty:
                 sma50_map[sym] = float(s50.iloc[-1])
-            prev_close_map[sym] = float(df["close"].iloc[-1])
+            # 昨收用倒数第二根（最后一根是当日 K 线）；数据不足则退回最后一根
+            prev_close_map[sym] = float(df["close"].iloc[-2] if len(df) >= 2 else df["close"].iloc[-1])
         return sma50_map, prev_close_map
 
     async def _build_ed_snapshots(
@@ -517,6 +567,7 @@ class TradingPipeline:
                 prev_close=prev_close,
                 today_open=today_open,
                 current_price=current,
+                earnings_date=self.state.trading_day,
             )
         return snapshots
 

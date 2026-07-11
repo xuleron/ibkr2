@@ -149,14 +149,22 @@ class TestExit3R:
 
 
 class TestExitTrailingStop:
-    async def test_trail_up_to_sma20(self):
+    async def test_trail_up_to_sma20_on_new_high(self):
         df = make_ohlcv(np.linspace(100, 160, 60))
         tf = TrendFollowStrategy(TrendFollowParams(), FakeCache(default=df))
-        # 盈利中、无其他退出、SMA20 高于当前 stop → 移动止损上移
-        pos = _pos(entry=120.0, stop=110.0, r_unit=100.0, hwm=160.0, scaled=True)
+        # 创新高（price > hwm）、盈利中、SMA20 高于当前 stop → 移动止损上移
+        pos = _pos(entry=120.0, stop=110.0, r_unit=100.0, hwm=150.0, scaled=True)
         dec = await tf._check_one(pos, live_price=160.0)
         assert dec and dec.kind == "TRAIL" and dec.new_stop is not None
         assert dec.new_stop > 110.0
+
+    async def test_no_trail_without_new_high(self):
+        # 未创新高（price <= hwm）→ 不移动止损（回撤中不收紧）
+        df = make_ohlcv(np.linspace(100, 160, 60))
+        tf = TrendFollowStrategy(TrendFollowParams(), FakeCache(default=df))
+        pos = _pos(entry=120.0, stop=110.0, r_unit=100.0, hwm=160.0, scaled=True)
+        dec = await tf._check_one(pos, live_price=155.0)  # 低于 hwm
+        assert not (dec and dec.kind == "TRAIL")
 
 
 class TestCheckExitsDispatch:

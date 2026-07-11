@@ -53,6 +53,7 @@ class RuntimeState:
     day_start_equity: float = 0.0  # 当日起始净值，R2 计算亏损
     current_equity: float = 0.0  # 最新净值
     streak: int = 0  # >0 连胜笔数，<0 连亏笔数（R7）
+    r7_size_mult: float = 1.0  # R7 当前生效的降仓乘数（连胜2笔才恢复到1.0）
     vix: float = 0.0  # 最新 VIX
     vix_halved: bool = False  # R4 是否已因高 VIX 执行过减半（滞后恢复用）
     risk_halted: bool = False  # R2 熔断标记
@@ -81,8 +82,13 @@ class RuntimeState:
             "trading_day": self.trading_day,
             "day_start_equity": self.day_start_equity,
             "streak": self.streak,
+            "r7_size_mult": self.r7_size_mult,
             "risk_halted": self.risk_halted,
+            "vix_halved": self.vix_halved,
+            "no_retry_today": sorted(self.no_retry_today),
             "positions": {sym: p.to_dict() for sym, p in self.positions.items()},
+            # 排队信号也持久化，崩溃恢复后不丢
+            "pending_queue": [s.to_dict() for s in self.pending_queue],
         }
         path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         LOG.info("持仓状态已保存: %s (%d positions)", path, len(self.positions))
@@ -92,17 +98,23 @@ class RuntimeState:
         if not path.is_file():
             return
         try:
-            from src.strategy.base import Position
+            from src.strategy.base import EntrySignal, Position
 
             data = json.loads(path.read_text(encoding="utf-8"))
             self.trading_day = data.get("trading_day", "")
             self.day_start_equity = float(data.get("day_start_equity", 0.0))
             self.streak = int(data.get("streak", 0))
+            self.r7_size_mult = float(data.get("r7_size_mult", 1.0))
             self.risk_halted = bool(data.get("risk_halted", False))
+            self.vix_halved = bool(data.get("vix_halved", False))
+            self.no_retry_today = set(data.get("no_retry_today", []))
             self.positions = {
                 sym: Position.from_dict(pd_)
                 for sym, pd_ in data.get("positions", {}).items()
             }
-            LOG.info("持仓状态已恢复: %s (%d positions)", path, len(self.positions))
+            self.pending_queue = [
+                EntrySignal.from_dict(sd) for sd in data.get("pending_queue", [])
+            ]
+            LOG.info("持仓状态已恢复: %s (%d positions, %d 排队)", path, len(self.positions), len(self.pending_queue))
         except Exception as e:
             LOG.warning("持仓状态恢复失败: %s: %s", path, e)

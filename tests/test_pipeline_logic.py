@@ -28,10 +28,13 @@ class _MiniPipeline:
     @staticmethod
     def make():
         from src.runtime.pipeline import TradingPipeline
+        from src.config.settings import AccountConfig, RiskConfig
+        from src.risk.manager import RiskManager
 
         obj = TradingPipeline.__new__(TradingPipeline)
         obj.state = RuntimeState()
         obj.notifier = None
+        obj.risk = RiskManager(RiskConfig(), AccountConfig())
         return obj
 
 
@@ -135,3 +138,26 @@ class TestDrainQueueRef:
         await p._drain_pending_queue({})
         # 满仓 → 队列保持不变，且不抛 AttributeError
         assert len(p.state.pending_queue) == 1
+
+    async def test_global_reject_does_not_lose_signals(self):
+        # 修复 P1-4：全局拒绝(如 R2 熔断)时排队信号不应丢失
+        from datetime import datetime
+        from unittest.mock import patch
+        from zoneinfo import ZoneInfo
+        from src.config.settings import AccountConfig, RiskConfig
+        from src.risk.manager import RiskManager
+        from src.strategy.base import EntrySignal
+
+        p = _MiniPipeline.make()
+        p.risk = RiskManager(RiskConfig(max_positions=5, max_daily_loss_pct=0.04), AccountConfig())
+        p.executor = None  # 不应走到下单（gate 返回空）
+        # 制造 R2 熔断：当日已亏 6%
+        p.state.day_start_equity = 5000.0
+        p.state.pending_queue = [EntrySignal("Z", "TF", 100.0, 93.0)]
+
+        safe_time = datetime(2026, 7, 8, 11, 0, tzinfo=ZoneInfo("America/New_York"))
+        with patch("src.risk.manager.now_et", return_value=safe_time), \
+             patch.object(RiskManager, "_get_equity", return_value=4700.0):
+            await p._drain_pending_queue({})
+        # 熔断导致 gate 返回空，但信号必须回补到队列，不丢
+        assert [s.symbol for s in p.state.pending_queue] == ["Z"]

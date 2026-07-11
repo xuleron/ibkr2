@@ -148,6 +148,32 @@ class TestPositionPersistence:
         p2 = Position.from_dict(d)
         assert p2.symbol == "MSFT" and p2.meta["gap_pct"] == 0.03
 
+    def test_extended_state_roundtrip(self, tmp_path):
+        # 修复 P1-8：pending_queue / no_retry_today / vix_halved / r7_size_mult 也需持久化
+        from src.strategy.base import EntrySignal
+
+        path = tmp_path / "positions.json"
+        st = RuntimeState()
+        st.no_retry_today = {"TSLA", "NVDA"}
+        st.vix_halved = True
+        st.r7_size_mult = 0.75
+        st.pending_queue = [EntrySignal("AMD", "TF", 100.0, 93.0, score=88.0)]
+        st.save_positions(path)
+
+        st2 = RuntimeState()
+        st2.load_positions(path)
+        assert st2.no_retry_today == {"TSLA", "NVDA"}
+        assert st2.vix_halved is True
+        assert st2.r7_size_mult == 0.75
+        assert len(st2.pending_queue) == 1 and st2.pending_queue[0].symbol == "AMD"
+
+    def test_entry_signal_to_from_dict(self):
+        from src.strategy.base import EntrySignal
+
+        s = EntrySignal("AAPL", "ED", 100.0, 95.0, reason="gap", score=3.0, meta={"gap_dir": "UP"})
+        s2 = EntrySignal.from_dict(s.to_dict())
+        assert s2.symbol == "AAPL" and s2.meta["gap_dir"] == "UP" and s2.score == 3.0
+
 
 # ── 候选池 ──────────────────────────────────────────────────────────────
 

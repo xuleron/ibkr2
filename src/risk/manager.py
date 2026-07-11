@@ -216,13 +216,25 @@ class RiskManager:
     # ── R7 连亏降仓 ────────────────────────────────────────────────
 
     def _streak_multiplier(self, state) -> float:
-        """连亏 3 笔 ×0.75，连亏 5 笔 ×0.5；连胜由管线在成交结算时重置 streak."""
+        """R7 降仓乘数（带迟滞恢复）.
+
+        - 连亏 3 笔 → ×0.75；连亏 5 笔 → ×0.5
+        - 恢复：需连续盈利 2 笔才解除降仓（设计要求），非一笔即恢复
+        乘数存于 state.r7_size_mult，由 _update_streak_multiplier 在结算时更新。
+        """
+        return state.r7_size_mult
+
+    def _update_streak_multiplier(self, state) -> None:
+        """在每笔平仓结算后调用，按当前 streak 更新 R7 乘数（迟滞恢复）."""
         losing = -state.streak if state.streak < 0 else 0
         if losing >= 5:
-            return self.risk.losing_streak_5_mult
-        if losing >= 3:
-            return self.risk.losing_streak_3_mult
-        return 1.0
+            state.r7_size_mult = self.risk.losing_streak_5_mult
+        elif losing >= 3:
+            state.r7_size_mult = self.risk.losing_streak_3_mult
+        elif state.streak >= 2:
+            # 连胜 2 笔才解除降仓
+            state.r7_size_mult = 1.0
+        # 中间态（连胜 1 笔 / 连亏 1-2 笔）：维持上一乘数不变（迟滞）
 
     # ── R8 时间窗 ──────────────────────────────────────────────────
 

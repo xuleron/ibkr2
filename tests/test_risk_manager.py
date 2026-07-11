@@ -174,19 +174,40 @@ class TestR6Sector:
 
 
 class TestR7Streak:
+    def _mult_after(self, rm, streak):
+        """设定 streak 后更新并返回生效乘数."""
+        st = _state(streak=streak)
+        rm._update_streak_multiplier(st)
+        return st.r7_size_mult
+
     def test_no_reduction(self):
-        assert _rm()._streak_multiplier(_state(streak=0)) == 1.0
-        assert _rm()._streak_multiplier(_state(streak=2)) == 1.0  # 连胜不降
+        assert self._mult_after(_rm(), 0) == 1.0
+        assert self._mult_after(_rm(), 2) == 1.0  # 连胜不降
 
     def test_three_losses(self):
-        assert _rm()._streak_multiplier(_state(streak=-3)) == 0.75
+        assert self._mult_after(_rm(), -3) == 0.75
 
     def test_five_losses(self):
-        assert _rm()._streak_multiplier(_state(streak=-5)) == 0.5
+        assert self._mult_after(_rm(), -5) == 0.5
+
+    def test_recovery_requires_two_wins(self):
+        # 连亏 3 笔降到 0.75，随后连胜过程需 2 笔才恢复（迟滞）
+        rm = _rm()
+        st = _state(streak=-3)
+        rm._update_streak_multiplier(st)
+        assert st.r7_size_mult == 0.75
+        # 第 1 笔盈利（streak=1）：仍不恢复
+        st.streak = 1
+        rm._update_streak_multiplier(st)
+        assert st.r7_size_mult == 0.75
+        # 第 2 笔盈利（streak=2）：恢复
+        st.streak = 2
+        rm._update_streak_multiplier(st)
+        assert st.r7_size_mult == 1.0
 
     async def test_streak_reduces_shares(self):
         rm = _rm()
-        st = _state(streak=-3)  # ×0.75
+        st = _state(streak=-3, r7_size_mult=0.75)  # 已处于降仓态
         orders = await _gate(rm, [_sig(entry=100, stop=93)], st)
         # 100×2%×0.75=75 / 7 = 10 股
         assert orders[0].shares == 10

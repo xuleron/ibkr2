@@ -67,6 +67,7 @@ class MarketSnapshot:
     current_price: float  # 当前价（用于检查跳空是否回补）
     headline: str = ""  # 财报标题（可空）
     summary: str = ""  # 财报摘要（可空）
+    earnings_date: str = ""  # 财报日 YYYY-MM-DD（用于统计配对，跨日持仓不错位）
 
 
 class EarningsStatsTracker:
@@ -243,6 +244,7 @@ class EventDrivenStrategy(Strategy):
                 "llm_provider": self.llm.config.provider,
                 "size_mult": size_mult,
                 "trend_up": trend_up,
+                "earnings_date": snap.earnings_date,
             },
         )
 
@@ -276,7 +278,12 @@ class EventDrivenStrategy(Strategy):
         for sym, pos in positions.items():
             if pos.strategy != self.name:
                 continue
+            # 无实时价时回退到缓存最后收盘价，确保止损始终被检查（对齐 TF）
             price = live_prices.get(sym)
+            if not (price and price > 0):
+                df = await self.cache.get_bars(sym, lookback_days=5)
+                if df is not None and not df.empty:
+                    price = float(df["close"].iloc[-1])
             if price and price > 0 and price <= pos.stop_price:
                 decisions.append(ExitDecision(position=pos,
                                               reason=f"ED止损 price={price:.2f} <= stop={pos.stop_price:.2f}",

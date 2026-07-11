@@ -35,6 +35,33 @@ class EntrySignal:
         """每股风险 = |入场价 - 止损价|."""
         return abs(self.entry_price - self.stop_price)
 
+    def to_dict(self) -> dict:
+        return {
+            "symbol": self.symbol,
+            "strategy": self.strategy,
+            "entry_price": self.entry_price,
+            "stop_price": self.stop_price,
+            "direction": self.direction,
+            "reason": self.reason,
+            "score": self.score,
+            "meta": self.meta,
+            "created_at": self.created_at,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "EntrySignal":
+        return cls(
+            symbol=d["symbol"],
+            strategy=d["strategy"],
+            entry_price=float(d["entry_price"]),
+            stop_price=float(d["stop_price"]),
+            direction=d.get("direction", "LONG"),
+            reason=d.get("reason", ""),
+            score=float(d.get("score", 0.0)),
+            meta=d.get("meta", {}),
+            created_at=d.get("created_at", ""),
+        )
+
 
 @dataclass
 class Position:
