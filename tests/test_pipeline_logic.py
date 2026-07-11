@@ -161,3 +161,61 @@ class TestDrainQueueRef:
             await p._drain_pending_queue({})
         # 熔断导致 gate 返回空，但信号必须回补到队列，不丢
         assert [s.symbol for s in p.state.pending_queue] == ["Z"]
+
+
+# ── ED 快照价源：校验末根是否今日（R3-P0-2）────────────────────────────
+
+class TestEdSnapshotBarDate:
+    def _pipe_with_cache(self, df):
+        from src.runtime.pipeline import TradingPipeline
+
+        obj = TradingPipeline.__new__(TradingPipeline)
+        obj.state = RuntimeState()
+        obj.state.earnings_calendar = {}
+        obj.state.trading_day = "2026-07-08"
+
+        class _Cache:
+            async def get_bars(self, sym, lookback_days=5):
+                return df
+        obj.cache = _Cache()
+        return obj
+
+    async def test_today_bar_uses_iloc_minus2(self, monkeypatch):
+        import pandas as pd
+        from src.runtime import pipeline as pl
+
+        # 末根为今日 → 昨收=[-2].close=100, 今开=[-1].open=110
+        import datetime as _dt
+        today = _dt.date(2026, 7, 8)
+        monkeypatch.setattr(pl, "now_et", lambda: _dt.datetime(2026, 7, 8, 10, 30))
+        idx = pd.to_datetime([_dt.date(2026, 7, 7), today])
+        df = pd.DataFrame({"open": [98, 110], "close": [100, 112]}, index=idx)
+        p = self._pipe_with_cache(df)
+        snaps = await p._build_ed_snapshots(["AAPL"], {"AAPL": 112.0})
+        assert snaps["AAPL"].prev_close == 100.0 and snaps["AAPL"].today_open == 110.0
+
+    async def test_no_today_bar_uses_last_close_and_live(self, monkeypatch):
+        import pandas as pd
+        from src.runtime import pipeline as pl
+
+        # 末根为昨天 → 昨收=[-1].close=112，今开用实时价
+        import datetime as _dt
+        monkeypatch.setattr(pl, "now_et", lambda: _dt.datetime(2026, 7, 8, 10, 30))
+        idx = pd.to_datetime([_dt.date(2026, 7, 6), _dt.date(2026, 7, 7)])
+        df = pd.DataFrame({"open": [98, 108], "close": [100, 112]}, index=idx)
+        p = self._pipe_with_cache(df)
+        snaps = await p._build_ed_snapshots(["AAPL"], {"AAPL": 115.0})
+        assert snaps["AAPL"].prev_close == 112.0 and snaps["AAPL"].today_open == 115.0
+
+    async def test_no_today_bar_no_live_skipped(self, monkeypatch):
+        import pandas as pd
+        from src.runtime import pipeline as pl
+
+        # 末根非今日且无实时价 → 跳过（不造假跳空）
+        import datetime as _dt
+        monkeypatch.setattr(pl, "now_et", lambda: _dt.datetime(2026, 7, 8, 10, 30))
+        idx = pd.to_datetime([_dt.date(2026, 7, 6), _dt.date(2026, 7, 7)])
+        df = pd.DataFrame({"open": [98, 108], "close": [100, 112]}, index=idx)
+        p = self._pipe_with_cache(df)
+        snaps = await p._build_ed_snapshots(["AAPL"], {})  # 无实时价
+        assert "AAPL" not in snaps

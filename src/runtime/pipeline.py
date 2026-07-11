@@ -398,6 +398,25 @@ class TradingPipeline:
             if yf_results:
                 await self.cache.store_bars_batch(yf_results, "yfinance")
 
+    async def _refresh_active_bars(self) -> None:
+        """盘中刷新活跃标的（持仓+候选池+财报窗口）的当日日线并写缓存.
+
+        盘前拉的日线通常无当日 bar；不刷新会导致 ED 跳空/重校验用错行（R3-P0-2/P1-2）。
+        仅刷新活跃标的（数量小），避免全市场重拉。未连接时跳过。
+        """
+        if not self.state.connected or self.state.ib is None:
+            return
+        symbols = self._active_symbols()
+        if not symbols:
+            return
+        try:
+            results = await fetch_daily_bars_batch(self.ib, symbols, self.settings.data)
+            if results:
+                await self.cache.store_bars_batch(results, "ibkr")
+                LOG.debug("盘中刷新当日日线: %d 只", len(results))
+        except Exception as e:
+            LOG.debug("盘中刷新日线失败: %s", e)
+
     # ── ACTIVE ─────────────────────────────────────────────────────
 
     async def _active_cycle(self) -> None:
@@ -408,6 +427,9 @@ class TradingPipeline:
             await self._pre_market()
 
         await self._sync_and_settle()
+
+        # 盘中刷新活跃标的当日日线（R3-P0-2/P1-2）：使 ED 跳空/重校验用到今日 bar
+        await self._refresh_active_bars()
 
         # 每 rescan_interval 全市场重扫
         nowm = _time.monotonic()
@@ -444,6 +466,9 @@ class TradingPipeline:
             await self._pre_market()
 
         await self._sync_and_settle()
+
+        # 盘中刷新活跃标的当日日线（R3-P0-2/P1-2）
+        await self._refresh_active_bars()
 
         # 每 rescan_interval 全市场重扫（与 ACTIVE 一致，午后也发现新趋势票，R2-P2-2）
         nowm = _time.monotonic()
@@ -732,22 +757,51 @@ class TradingPipeline:
             s50 = sma(df["close"], 50).dropna()
             if not s50.empty:
                 sma50_map[sym] = float(s50.iloc[-1])
-            # 昨收用倒数第二根（最后一根是当日 K 线）；数据不足则退回最后一根
-            prev_close_map[sym] = float(df["close"].iloc[-2] if len(df) >= 2 else df["close"].iloc[-1])
+            # 昨收：末根为今日 → 用 [-2]；末根非今日(盘前无当日bar) → 用 [-1]（R3-P1-1）
+            if self._bar_is_today(df) and len(df) >= 2:
+                prev_close_map[sym] = float(df["close"].iloc[-2])
+            else:
+                prev_close_map[sym] = float(df["close"].iloc[-1])
         return sma50_map, prev_close_map
+
+    @staticmethod
+    def _bar_is_today(df) -> bool:
+        """判断日线最后一根是否为今日 ET（用于区分盘中当日 bar / 盘前昨日 bar）."""
+        try:
+            last = df.index[-1]
+            last_date = last.date() if hasattr(last, "date") else last
+            return last_date == now_et().date()
+        except Exception:
+            return False
 
     async def _build_ed_snapshots(
         self, earnings_today: list[str], live_prices: dict[str, float]
     ) -> dict[str, MarketSnapshot]:
-        """为事件驱动构造盘中快照（prev_close/today_open/current）."""
+        """为事件驱动构造盘中快照（prev_close/today_open/current）.
+
+        校验日线末根是否为今日（R3-P0-2）：
+        - 末根=今日：昨收=[-2].close，今开=[-1].open
+        - 末根≠今日（盘前无当日 bar）：昨收=[-1].close，今开用实时价近似
+          （无实时价则跳过，避免用昨天开盘价冒充今开产生假跳空）
+        """
         snapshots: dict[str, MarketSnapshot] = {}
         for sym in earnings_today:
             df = await self.cache.get_bars(sym, lookback_days=5)
             if df is None or df.empty or len(df) < 2:
                 continue
-            prev_close = float(df["close"].iloc[-2])
-            today_open = float(df["open"].iloc[-1])
-            current = live_prices.get(sym) or float(df["close"].iloc[-1])
+            lp = live_prices.get(sym)
+            if self._bar_is_today(df):
+                prev_close = float(df["close"].iloc[-2])
+                today_open = float(df["open"].iloc[-1])
+                current = lp or float(df["close"].iloc[-1])
+            else:
+                # 无当日 bar：末根收盘=昨收；今开只能用实时价近似
+                prev_close = float(df["close"].iloc[-1])
+                if not (lp and lp > 0):
+                    LOG.debug("ED %s 无当日 bar 且无实时价，跳过（避免假跳空）", sym)
+                    continue
+                today_open = lp
+                current = lp
             # 真实财报日（R2-P1-1）：优先用日历映射，缺失回退交易日
             ed_date = self.state.earnings_calendar.get(sym)
             ed_str = ed_date.isoformat() if ed_date else self.state.trading_day
