@@ -1,0 +1,34 @@
+# 构建上下文排除项 — 减小镜像上下文、避免打包运行时产物
+
+# 版本控制 / IDE
+.git
+.gitignore
+.gitattributes
+.editorconfig
+.cursor
+.claude
+
+# Python 缓存与虚拟环境
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# 测试（生产镜像不需要）
+tests/
+pytest.ini
+requirements-dev.txt
+
+# 运行时产物（挂载卷提供，不入镜像）
+data/
+logs/
+*.sqlite
+*.log
+.env
+
+# 文档
+docs/
+*.md
