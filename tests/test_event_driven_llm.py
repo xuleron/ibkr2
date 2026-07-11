@@ -268,6 +268,27 @@ class TestLLMClient:
 
     def test_parse_unknown_defaults_neutral(self):
         assert LLMClient._parse("garbage") == "NEUTRAL"
+
+
+# ── ED _trend_up 单测（P2-10） ────────────────────────────────────────────
+
+
+class TestTrendUp:
+    async def test_trend_up_with_rising_prices(self, tmp_path):
+        cache = FakeCache({"AAPL": make_ohlcv(np.linspace(80, 120, 300))})
+        ed = EventDrivenStrategy(EventDrivenParams(), cache, None, EarningsStatsTracker(tmp_path / "stats.json"))
+        assert await ed._trend_up("AAPL") is True
+
+    async def test_trend_down_returns_false(self, tmp_path):
+        cache = FakeCache({"AAPL": make_ohlcv(np.linspace(120, 80, 300))})
+        ed = EventDrivenStrategy(EventDrivenParams(), cache, None, EarningsStatsTracker(tmp_path / "stats.json"))
+        assert await ed._trend_up("AAPL") is False
+
+    async def test_insufficient_data_returns_false(self, tmp_path):
+        cache = FakeCache({"AAPL": make_ohlcv(np.linspace(100, 110, 30))})  # < 55 bars
+        ed = EventDrivenStrategy(EventDrivenParams(), cache, None, EarningsStatsTracker(tmp_path / "stats.json"))
+        assert await ed._trend_up("AAPL") is False
+        assert LLMClient._parse("garbage") == "NEUTRAL"
         assert LLMClient._parse("") == "NEUTRAL"
 
     async def test_provider_exception_falls_back_to_neutral(self):

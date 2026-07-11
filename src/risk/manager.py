@@ -63,7 +63,7 @@ class RiskManager:
 
     def __init__(self, risk: RiskConfig, account: AccountConfig, account_id: str = "",
                  strategy_budgets: dict | None = None) -> None:
-        self.risk = risk
+        self.risk_config = risk
         self.account = account
         # IBKR 账号（一个用户可管多账号；用于净值查询过滤）。
         # 为空时运行时从 state.account_id（managedAccounts 解析）取。
@@ -101,13 +101,13 @@ class RiskManager:
         # R2: 当日亏损熔断（全局）
         if self._daily_loss_halt(state):
             state.risk_halted = True
-            LOG.warning("R2 熔断: 当日亏损超 %.0f%%，拒绝所有新信号", self.risk.max_daily_loss_pct * 100)
+            LOG.warning("R2 熔断: 当日亏损超 %.0f%%，拒绝所有新信号", self.risk_config.max_daily_loss_pct * 100)
             return []
 
         # R4: VIX 全局判断
         vix = state.vix
-        if vix and vix > self.risk.vix_reject:
-            LOG.warning("R4: VIX=%.1f > %.0f，拒绝所有新信号", vix, self.risk.vix_reject)
+        if vix and vix > self.risk_config.vix_reject:
+            LOG.warning("R4: VIX=%.1f > %.0f，拒绝所有新信号", vix, self.risk_config.vix_reject)
             return []
 
         # R5: 大盘方向（全局）
@@ -144,17 +144,17 @@ class RiskManager:
 
             # R3: 持仓上限 → 排队（不拒绝）。按 symbol 去重，避免同标的重复入队
             # （EntrySignal 含 created_at，`sig not in queue` 的对象相等判断不可靠，R2-P2-16）
-            if open_count + len(orders) >= self.risk.max_positions:
+            if open_count + len(orders) >= self.risk_config.max_positions:
                 if sym not in {s.symbol for s in state.pending_queue}:
                     state.pending_queue.append(sig)
-                LOG.info("R3: 持仓已满 (%d)，%s 进入排队", self.risk.max_positions, sym)
+                LOG.info("R3: 持仓已满 (%d)，%s 进入排队", self.risk_config.max_positions, sym)
                 continue
 
             # R6: 同行业上限
             sector = state.sector_map.get(sym)
             if sector:
-                if sector_counts.get(sector, 0) >= self.risk.max_per_sector:
-                    LOG.info("R6: 行业 %s 已达上限 %d，拒绝 %s", sector, self.risk.max_per_sector, sym)
+                if sector_counts.get(sector, 0) >= self.risk_config.max_per_sector:
+                    LOG.info("R6: 行业 %s 已达上限 %d，拒绝 %s", sector, self.risk_config.max_per_sector, sym)
                     continue
 
             # ED 趋势反向减半（信号 meta 里的 size_mult）
@@ -185,12 +185,12 @@ class RiskManager:
             return 0
 
         # 风险预算 = 总资金 × 单笔风险% × 降仓乘数
-        risk_budget = equity * self.risk.per_trade_pct * size_mult
+        risk_budget = equity * self.risk_config.per_trade_pct * size_mult
         shares_by_risk = risk_budget / risk_per_share
 
         # 资金占用上限：按策略预算占比分配（TF 80% / ED 20%，R2-P2-4）
         budget_pct = self.strategy_budgets.get(sig.strategy, 1.0)
-        cap = min(self.risk.max_position_capital, equity * budget_pct) * size_mult
+        cap = min(self.risk_config.max_position_capital, equity * budget_pct) * size_mult
         shares_by_capital = cap / sig.entry_price
 
         return int(min(shares_by_risk, shares_by_capital))
@@ -211,7 +211,7 @@ class RiskManager:
         if realized >= 0:
             return False
         loss_pct = (-realized) / base
-        return loss_pct >= self.risk.max_daily_loss_pct
+        return loss_pct >= self.risk_config.max_daily_loss_pct
 
     # ── R4 VIX 减半（对现有持仓）─────────────────────────────────────
 
@@ -228,7 +228,7 @@ class RiskManager:
         if not vix:
             return False
 
-        recovery_level = self.risk.vix_halve * self.risk.vix_recovery_factor
+        recovery_level = self.risk_config.vix_halve * self.risk_config.vix_recovery_factor
         if state.vix_halved:
             # 已减半：仅在明显回落后解除标记
             if vix < recovery_level:
@@ -237,7 +237,7 @@ class RiskManager:
             return False
 
         # 未减半：突破阈值则触发（置位交给 pipeline._halve_positions 成交后处理）
-        return vix > self.risk.vix_halve
+        return vix > self.risk_config.vix_halve
 
     # ── R5 大盘方向 ────────────────────────────────────────────────
 
@@ -279,9 +279,9 @@ class RiskManager:
         """在每笔平仓结算后调用，按当前 streak 更新 R7 乘数（迟滞恢复）."""
         losing = -state.streak if state.streak < 0 else 0
         if losing >= 5:
-            state.r7_size_mult = self.risk.losing_streak_5_mult
+            state.r7_size_mult = self.risk_config.losing_streak_5_mult
         elif losing >= 3:
-            state.r7_size_mult = self.risk.losing_streak_3_mult
+            state.r7_size_mult = self.risk_config.losing_streak_3_mult
         elif state.streak >= 2:
             # 连胜 2 笔才解除降仓
             state.r7_size_mult = 1.0
@@ -292,12 +292,12 @@ class RiskManager:
     def _time_cutoff(self) -> bool:
         now = now_et()
         # 收盘前禁开新仓
-        close_cut = self._parse_time(self.risk.market_close_cutoff)
+        close_cut = self._parse_time(self.risk_config.market_close_cutoff)
         if now.timetz().replace(tzinfo=None) >= close_cut:
             return True
         # 周五 14:00 后
         if now.weekday() == 4:  # 周五
-            fri_cut = self._parse_time(self.risk.friday_cutoff)
+            fri_cut = self._parse_time(self.risk_config.friday_cutoff)
             if now.timetz().replace(tzinfo=None) >= fri_cut:
                 return True
         return False

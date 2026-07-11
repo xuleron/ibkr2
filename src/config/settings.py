@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class ConnectionConfig(BaseModel):
@@ -96,6 +96,18 @@ class RiskConfig(BaseModel):
     adopt_untracked_positions: bool = True
     # 接管止损比例（当前价 × (1 - 此值)）
     adopt_stop_loss_pct: float = Field(gt=0, le=0.5, default=0.07)
+
+    @model_validator(mode="after")
+    def _validate_semantics(self) -> "RiskConfig":
+        """语义校验（P2-3）."""
+        if self.vix_reject > self.vix_halve:
+            raise ValueError(f"vix_reject ({self.vix_reject}) 应 ≤ vix_halve ({self.vix_halve})")
+        if self.same_day_exit_loss_pct > self.max_daily_loss_pct:
+            raise ValueError(
+                f"same_day_exit_loss_pct ({self.same_day_exit_loss_pct}) 应 ≤ "
+                f"max_daily_loss_pct ({self.max_daily_loss_pct})"
+            )
+        return self
 
 
 class LLMConfig(BaseModel):

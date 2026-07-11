@@ -40,8 +40,6 @@ class RuntimeState:
     excluded_symbols: frozenset[str] = frozenset()  # 交易排除名单（定投 ETF 等，不参与任何交易）
 
     # 日线数据缓存 (symbol → DataFrame)
-    daily_bars_cache: dict[str, pd.DataFrame] = field(default_factory=dict)
-
     # SPY 基准
     spy_bars: pd.DataFrame | None = None
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import patch
 
 import pytest
 
@@ -67,6 +68,56 @@ class TestDryRun:
         pos = Position("AAPL", "TF", 10, 100.0, 93.0, "2026-07-08")
         ok, px = await ex.submit_exit(pos, "test", st)
         assert ok is False and px == 0.0
+
+    # ── 同日退出门控（P2-8） ──────────────────────────────────────
+
+    async def test_same_day_exit_rejects_when_loss_below_threshold(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from src.risk.manager import _parse_day_trades_remaining
+
+        ET = ZoneInfo("America/New_York")
+        today_str = "2026-07-08"
+        safe = datetime(2026, 7, 8, 11, 0, tzinfo=ET)
+        ex = OrderExecutor(RiskConfig(same_day_exit_loss_pct=0.04))
+        st = RuntimeState(ib=object(), connected=True)
+        pos = Position("AAPL", "TF", 10, 100.0, 93.0, today_str)
+        # 实时价 101 → 亏损 -1% < 4% → 拒
+        with patch("src.order.executor.now_et", return_value=safe):
+            ok, _ = await ex.submit_exit(pos, "test", st, live_price=101.0)
+        assert ok is False
+
+    async def test_same_day_exit_rejects_when_dtr_zero(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        ET = ZoneInfo("America/New_York")
+        today_str = "2026-07-08"
+        safe = datetime(2026, 7, 8, 11, 0, tzinfo=ET)
+        ex = OrderExecutor(RiskConfig(same_day_exit_loss_pct=0.04))
+        st = RuntimeState(ib=object(), connected=True)
+        pos = Position("AAPL", "TF", 10, 100.0, 93.0, today_str)
+        with patch("src.order.executor.now_et", return_value=safe), \
+             patch.object(OrderExecutor, "_day_trades_remaining", return_value=0):
+            ok, _ = await ex.submit_exit(pos, "test", st, live_price=95.0)
+        assert ok is False  # DTR=0 拒绝，门控返回前即 halt
+
+    async def test_same_day_exit_skipped_without_live_price(self):
+        # /flatten /close 不传 live_price → 跳过门控 → dry-run 守卫返回 False
+        ex = OrderExecutor(RiskConfig())
+        st = RuntimeState(ib=None, connected=False)
+        pos = Position("AAPL", "TF", 10, 100.0, 93.0, "2026-07-08")
+        ok, _ = await ex.submit_exit(pos, "test", st)  # 不传 live_price
+        assert ok is False  # dry-run 守卫，非门控拒绝
+
+    async def test_same_day_exit_skipped_for_old_entry(self):
+        ex = OrderExecutor(RiskConfig())
+        st = RuntimeState(ib=None, connected=False)
+        # entry_date 是昨天 → 不触发门控
+        pos = Position("AAPL", "TF", 10, 100.0, 93.0, "2026-07-07")
+        ok, _ = await ex.submit_exit(pos, "test", st, live_price=101.0)
+        assert ok is False  # dry-run 守卫
 
     async def test_sync_positions_no_connection_noop(self):
         ex = OrderExecutor(RiskConfig())

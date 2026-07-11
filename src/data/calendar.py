@@ -20,19 +20,7 @@ def now_et() -> datetime:
     return datetime.now(ET)
 
 
-def _is_nyse_holiday(d: date) -> bool:
-    """检查是否为 NYSE 假日."""
-    try:
-        import pandas as pd
-        import pandas_market_calendars as mcal
-
-        cal = mcal.get_calendar("XNYS")
-        ts = pd.Timestamp(d)
-        sched = cal.schedule(start_date=ts, end_date=ts)
-        return sched.empty
-    except Exception:
-        LOG.warning("NYSE 假日检查失败，假定为交易日: %s", d)
-        return False
+from src.runtime.clock import _is_nyse_holiday
 
 
 def is_nyse_trading_day(d: date | None = None) -> bool:

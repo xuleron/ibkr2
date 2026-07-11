@@ -497,11 +497,13 @@ class TradingPipeline:
     # ── POST_MARKET ────────────────────────────────────────────────
 
     async def _post_market(self) -> None:
-        """盘后：持久化持仓/候选池/统计（每日一次）."""
+        """盘后：同步外部平仓 + 持久化（每日一次）."""
         today = now_et().strftime("%Y-%m-%d")
         if self.state.post_market_done_date == today:
             return
-        LOG.info("POST_MARKET 持久化状态")
+        LOG.info("POST_MARKET 同步 + 持久化")
+        # 收盘前后执行一次同步，结算外部平仓（P2-7）
+        await self._sync_and_settle()
         self.state.save_positions(self.positions_path)
         if self.state.candidate_pool is not None:
             self.state.candidate_pool.save(self.pool_path)
@@ -661,7 +663,7 @@ class TradingPipeline:
         """
         if not self.state.pending_queue:
             return
-        if len(self.state.positions) >= self.risk.risk.max_positions:
+        if len(self.state.positions) >= self.risk.risk_config.max_positions:
             return
         queued = self.state.pending_queue
         self.state.pending_queue = []
