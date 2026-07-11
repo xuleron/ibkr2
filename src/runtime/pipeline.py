@@ -149,6 +149,7 @@ class TradingPipeline:
                 entry_date=today,
                 high_water_mark=current,
                 r_unit=round(current - stop, 2),
+                account=self.state.account_id,
                 meta={"adopted": True, "adopt_price": current},
             )
             adopted += 1
@@ -172,6 +173,8 @@ class TradingPipeline:
 
         LOG.info("管线启动，进入主循环")
         await self._notify_startup()
+        # 账户隔离：丢弃不属于当前账户的遗留持仓（防 paper 会话操作 live 遗留仓）
+        self._drop_foreign_positions()
         # 接管账户里系统未管理的常规持仓（_notify_startup 已尝试连接）
         await self._adopt_untracked_positions()
         while not self._stop.is_set():
@@ -227,16 +230,62 @@ class TradingPipeline:
         """确保 IBKR 连接，断则重连（持仓不动）."""
         if self.conn_mgr.is_connected:
             self.state.connected = True
+            await self._resolve_account()
             return
         try:
             # 指数退避重连（5s/15s/30s/60s/120s）
             await self.conn_mgr.connect_with_retry()
             self.state.connected = True
             LOG.info("✓ IBKR 重连成功")
+            await self._resolve_account()
             self._notify("system", "🔌 IBKR 重连成功")
         except Exception as e:
             self.state.connected = False
             LOG.warning("IBKR 连接不可用，降级运行: %s", e)
+
+    async def _resolve_account(self) -> None:
+        """确定当前 IBKR 账户（账户隔离核心）.
+
+        优先用配置 connection.account；为空时从 ib.managedAccounts() 取。
+        单账户直接用；多账户且未配置 → 告警并留空（各处将拒绝下单/平仓，只读运行）。
+        """
+        if self.state.account_id:
+            return
+        cfg_acct = getattr(self.settings.connection, "account", "") or ""
+        if cfg_acct:
+            self.state.account_id = cfg_acct
+            LOG.info("当前账户(配置): %s", cfg_acct)
+            return
+        try:
+            accts = [a for a in (self.ib.managedAccounts() or []) if a]
+        except Exception:
+            accts = []
+        if len(accts) == 1:
+            self.state.account_id = accts[0]
+            LOG.info("当前账户(managedAccounts): %s", accts[0])
+        elif len(accts) > 1:
+            LOG.warning("检测到多个账户 %s 但未配置 IBKR_ACCOUNT，出于安全不下单/平仓", accts)
+        else:
+            LOG.warning("未能解析当前账户（managedAccounts 为空）")
+
+    def _drop_foreign_positions(self) -> None:
+        """丢弃从 positions.json 恢复的、不属于当前账户的持仓（账户隔离）.
+
+        场景：先前连 live 接管的持仓被持久化，之后切 paper 运行——这些 live
+        遗留仓不应被当前 paper 会话管理/平仓。account 为空的旧数据无法核验，
+        为安全起见在能确定当前账户时一并丢弃（下一轮接管会按当前账户重新纳入）。
+        """
+        acct = self.state.account_id
+        if not acct:
+            return  # 未解析出当前账户，不做处理（保持现状，各下单/平仓已有账户守卫）
+        foreign = [sym for sym, p in self.state.positions.items()
+                   if (p.account or "") != acct]
+        for sym in foreign:
+            p = self.state.positions.pop(sym)
+            LOG.warning("账户隔离: 丢弃遗留持仓 %s（归属账户=%r ≠ 当前=%s），不由本会话管理",
+                        sym, p.account, acct)
+        if foreign:
+            self.state.save_positions(self.positions_path)
 
     # ── PRE_MARKET ─────────────────────────────────────────────────
 

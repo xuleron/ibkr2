@@ -31,6 +31,7 @@ class RuntimeState:
     ib: "IB | None" = None
     connected: bool = False
     market_phase: str = "CLOSED"
+    account_id: str = ""  # 当前生效的 IBKR 账户（隔离 paper/live 持仓与下单）
 
     # 股票宇宙
     universe: list[str] = field(default_factory=list)

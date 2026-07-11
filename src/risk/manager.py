@@ -65,10 +65,14 @@ class RiskManager:
                  strategy_budgets: dict | None = None) -> None:
         self.risk = risk
         self.account = account
-        # IBKR 账号（一个用户可管多账号；用于净值查询过滤）
+        # IBKR 账号（一个用户可管多账号；用于净值查询过滤）。
+        # 为空时运行时从 state.account_id（managedAccounts 解析）取。
         self.account_id = account_id
         # 策略仓位预算占比（如 {"TF": 0.8, "ED": 0.2}），用于 R1 资金上限分配（R2-P2-4）
         self.strategy_budgets = strategy_budgets or {}
+
+    def _acct(self, state) -> str:
+        return self.account_id or getattr(state, "account_id", "") or ""
 
     # ── 主入口 ─────────────────────────────────────────────────────
 
@@ -341,11 +345,12 @@ class RiskManager:
             return None
         try:
             summary = await state.ib.accountSummaryAsync()
+            _acct = self._acct(state)
             raw = None
             for row in summary:
                 if row.tag != "DayTradesRemaining":
                     continue
-                if self.account_id and getattr(row, "account", "") not in ("", self.account_id):
+                if _acct and getattr(row, "account", "") not in ("", _acct):
                     continue
                 raw = row.value
                 break
@@ -369,11 +374,12 @@ class RiskManager:
         try:
             ib = state.ib
             summary = await ib.accountSummaryAsync()
+            _acct = self._acct(state)
             for row in summary:
                 if row.tag != "NetLiquidation":
                     continue
                 # 多账号时只认目标账号
-                if self.account_id and getattr(row, "account", "") not in ("", self.account_id):
+                if _acct and getattr(row, "account", "") not in ("", _acct):
                     continue
                 val = float(row.value)
                 if val > 0:

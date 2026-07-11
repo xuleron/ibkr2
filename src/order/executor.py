@@ -27,8 +27,13 @@ class OrderExecutor:
 
     def __init__(self, risk: RiskConfig, account_id: str = "") -> None:
         self.risk = risk
-        # IBKR 账号（一个用户可管多账号；下单/持仓同步需指定）
+        # IBKR 账号（一个用户可管多账号；下单/持仓同步需指定）。
+        # 为空时运行时从 state.account_id（managedAccounts 解析）取。
         self.account_id = account_id
+
+    def _acct(self, state) -> str:
+        """当前生效账户：优先配置，其次 state 解析的账户."""
+        return self.account_id or getattr(state, "account_id", "") or ""
 
     # ── 建仓 ───────────────────────────────────────────────────────
 
@@ -66,8 +71,9 @@ class OrderExecutor:
                 raw_limit = sig.entry_price * (1.0 + self.risk.slippage_pct)
                 limit_price = self._round_to_tick(raw_limit)
                 lmt = LimitOrder("BUY", order.shares, limit_price)
-                if self.account_id:
-                    lmt.account = self.account_id
+                _acct = self._acct(state)
+                if _acct:
+                    lmt.account = _acct
                 trade = ib.placeOrder(contract, lmt)
                 LOG.info("下单 %s BUY x%d @%.2f (第 %d/%d 次)", sym, order.shares, limit_price, attempt, _MAX_ATTEMPTS)
 
@@ -83,6 +89,7 @@ class OrderExecutor:
                         entry_date=now_et().strftime("%Y-%m-%d"),
                         high_water_mark=fill_price,
                         r_unit=abs(fill_price - order.adjusted_stop),
+                        account=self._acct(state),
                         meta=dict(sig.meta),
                     )
                     LOG.info("✓ 成交 %s x%d @%.2f stop=%.2f", sym, order.shares, fill_price, order.adjusted_stop)
@@ -116,6 +123,14 @@ class OrderExecutor:
         sym = position.symbol.upper()
         qty = exit_shares if exit_shares else position.shares
 
+        # 账户隔离（核心安全防线）：持仓归属账户与当前账户不一致时绝不平仓，
+        # 防止 paper 会话去平 live 遗留持仓（反之亦然）
+        cur_acct = self._acct(state)
+        pos_acct = getattr(position, "account", "") or ""
+        if cur_acct and pos_acct and pos_acct != cur_acct:
+            LOG.error("账户隔离: 拒绝平仓 %s（持仓账户=%s ≠ 当前账户=%s）", sym, pos_acct, cur_acct)
+            return False, 0.0
+
         # 交易排除名单：定投 ETF 等绝不平仓（最终安全防线，保护用户长期持有）
         if sym in getattr(state, "excluded_symbols", frozenset()):
             LOG.warning("排除名单: 拒绝平仓 %s（定投标的，不参与交易）", sym)
@@ -141,8 +156,8 @@ class OrderExecutor:
             await self._cancel_open_orders(ib, sym)
 
             order = MarketOrder("SELL", qty)
-            if self.account_id:
-                order.account = self.account_id
+            if cur_acct:
+                order.account = cur_acct
             trade = ib.placeOrder(contract, order)
             LOG.info("平仓 %s SELL x%s (%s)", sym, qty, reason)
             filled = await self._await_fill(trade, wait_sec=_FILL_WAIT_SEC)
@@ -190,11 +205,12 @@ class OrderExecutor:
             pass
 
         out: list[dict] = []
+        _acct = self._acct(state)
         for p in ib_positions:
             qty = float(p.position)
             if qty == 0:
                 continue
-            if self.account_id and getattr(p, "account", "") != self.account_id:
+            if _acct and getattr(p, "account", "") != _acct:
                 continue
             sym = p.contract.symbol.upper()
             out.append({
@@ -264,11 +280,12 @@ class OrderExecutor:
             ib = state.ib
             ib_positions = await ib.reqPositionsAsync()
             # 多账号时只保留目标账号的持仓（碎股：用 float）
+            _acct = self._acct(state)
             ib_map = {
                 p.contract.symbol.upper(): float(p.position)
                 for p in ib_positions
                 if float(p.position) != 0
-                and (not self.account_id or getattr(p, "account", "") == self.account_id)
+                and (not _acct or getattr(p, "account", "") == _acct)
             }
 
             for sym, pos in list(state.positions.items()):

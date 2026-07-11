@@ -78,6 +78,7 @@ class Position:
     r_unit: float = 0.0  # 每股初始风险，用于 R 倍数止盈
     scaled_out: bool = False  # 是否已 3R 减仓 50%
     exit_reason: str = ""
+    account: str = ""  # 所属 IBKR 账户（隔离 paper/live，防跨账户误平仓）
     meta: dict = field(default_factory=dict)
     opened_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
@@ -94,6 +95,7 @@ class Position:
             "r_unit": self.r_unit,
             "scaled_out": self.scaled_out,
             "exit_reason": self.exit_reason,
+            "account": self.account,
             "meta": self.meta,
             "opened_at": self.opened_at,
         }
@@ -112,6 +114,7 @@ class Position:
             r_unit=float(d.get("r_unit", 0.0)),
             scaled_out=bool(d.get("scaled_out", False)),
             exit_reason=d.get("exit_reason", ""),
+            account=d.get("account", ""),
             meta=d.get("meta", {}),
             opened_at=d.get("opened_at", ""),
         )
