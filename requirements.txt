@@ -1,0 +1,20 @@
+# ibkr2 — 趋势追踪 + 事件驱动美股交易系统
+# Python 3.11+
+
+# IBKR 连接
+ib_async>=2.1.0
+
+# 配置
+PyYAML>=6.0.1
+pydantic>=2.5
+python-dotenv>=1.0.1
+
+# 数据处理
+pandas>=2.0,<3
+pandas_market_calendars>=4.1.4
+
+# 兜底数据源 + 财报日历
+yfinance>=0.2.38
+
+# 异步 SQLite 缓存
+aiosqlite>=0.20.0

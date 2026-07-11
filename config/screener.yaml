@@ -1,0 +1,17 @@
+# 趋势追踪筛选阈值
+
+trend:
+  condition_a:                         # 突破20日高点 + 量能确认
+    rvol_min: 1.2
+    lookback_days: 20
+    min_score: 60
+
+  condition_b:                         # SMA50 趋势向上
+    sma50_slope_days: 3                # 线性回归斜率回看天数
+    min_score: 40
+
+  condition_c:                         # 回测 SMA20 支撑反弹
+    sma20_touch_buffer_pct: 0.5        # Low触及SMA20的容差(%)
+    min_score: 50
+
+  min_rs_score: 80                     # 最低RS评分(百分位)

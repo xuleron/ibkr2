@@ -1,0 +1,26 @@
+# ibkr2 运行时配置
+
+connection:
+  host: "127.0.0.1"
+  port: 4002
+  client_id: 10
+  account: ""
+  mode: "paper"
+  connect_timeout: 30
+  reconnect_delays: [5, 15, 30, 60, 120]
+
+data:
+  daily_bars_lookback_days: 365
+  cache_enabled: true
+  batch_concurrency: 10
+  request_retries: 3
+  request_retry_delay_sec: 5.0
+
+universe:
+  provider: "wikipedia"
+  cache_daily: true
+
+logs:
+  level: "INFO"
+  format: "text"
+  dir: "logs"
