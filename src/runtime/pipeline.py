@@ -685,11 +685,15 @@ class TradingPipeline:
         for sym, pos in list(self.state.positions.items()):
             half = pos.shares // 2
             if half >= 1:
-                ok, _ = await self.executor.submit_exit(pos, "R4-VIX减半", self.state, exit_shares=half)
+                ok, fill_price = await self.executor.submit_exit(pos, "R4-VIX减半", self.state, exit_shares=half)
                 # 仅在确认成交后才减本地股数；dry-run/未成交不虚减，避免持仓失真
                 if ok:
+                    px = fill_price if fill_price > 0 else pos.entry_price
+                    pnl = (px - pos.entry_price) * half
+                    self.state.day_realized_pnl += pnl  # P2-4: 减半盈亏计入 R2 熔断
                     pos.shares -= half
                     any_filled = True
+                    LOG.info("R4减半 %s x%g 盈亏%.2f day_realized_pnl=%.2f", sym, half, pnl, self.state.day_realized_pnl)
         # 至少一笔成交才置位 vix_halved（R2-P1-4）：否则本轮标记会导致高波动时不再重试
         if any_filled:
             self.state.vix_halved = True
@@ -830,8 +834,10 @@ class TradingPipeline:
 
         result: dict[str, int] = {}
         try:
-            # 最近 10 个交易日的日期字符串
-            recent = [d.isoformat() for d in get_last_n_trading_days(10)]
+            # 找出最早 entry_date 动态扩展窗口，防持仓超 10 天归零（P2-6）
+            entry_dates = {p.entry_date for p in self.state.positions.values() if p.entry_date}
+            n_days = max(10, len(entry_dates) * 2) if entry_dates else 10
+            recent = [d.isoformat() for d in get_last_n_trading_days(n_days)]
             recent.append(now_et().strftime("%Y-%m-%d"))
         except Exception:
             recent = [now_et().strftime("%Y-%m-%d")]
@@ -843,6 +849,7 @@ class TradingPipeline:
                 idx_today = recent.index(today) if today in recent else len(recent) - 1
                 result[sym] = max(0, idx_today - idx_entry)
             else:
+                LOG.debug("_trading_days_held: %s 入场日 %s 不在 %d 天窗口", sym, pos.entry_date, n_days)
                 result[sym] = 0
         return result
 

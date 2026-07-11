@@ -60,7 +60,7 @@ class RuntimeState:
     vix: float = 0.0  # 最新 VIX
     vix_halved: bool = False  # R4 是否已因高 VIX 执行过减半（滞后恢复用）
     risk_halted: bool = False  # R2 熔断标记
-    paused: bool = False  # 手动暂停开新仓（/pause 命令；退出与风控照常，不持久化）
+    paused: bool = False  # 手动暂停开新仓（/pause 命令；退出与风控照常）
     no_retry_today: set[str] = field(default_factory=set)  # 当日下单失败不再重试的标的
     trading_day: str = ""  # 当前交易日 YYYY-MM-DD，跨日重置
 
@@ -90,6 +90,7 @@ class RuntimeState:
             "r7_size_mult": self.r7_size_mult,
             "risk_halted": self.risk_halted,
             "vix_halved": self.vix_halved,
+            "paused": self.paused,
             "no_retry_today": sorted(self.no_retry_today),
             "positions": {sym: p.to_dict() for sym, p in self.positions.items()},
             # 排队信号也持久化，崩溃恢复后不丢
@@ -117,6 +118,7 @@ class RuntimeState:
             self.streak = int(data.get("streak", 0))
             self.r7_size_mult = float(data.get("r7_size_mult", 1.0))
             self.risk_halted = bool(data.get("risk_halted", False))
+            self.paused = bool(data.get("paused", False))
             self.vix_halved = bool(data.get("vix_halved", False))
             self.no_retry_today = set(data.get("no_retry_today", []))
             self.positions = {
