@@ -34,11 +34,12 @@ risk:
   per_trade_pct: 0.02            # R1 单笔风险 2%
   max_position_capital: 5000.0   # R1 单笔占用资金上限 (paper 防乱开仓)
   max_daily_loss_pct: 0.04       # R2 当日亏损熔断 4%
-  max_positions: 5              # R3 最大持仓数
+  max_positions: 3              # R3 最大持仓数（从5下调，降交易频率和成本）
   vix_reject: 30.0               # R4 VIX 拒绝阈值
   vix_halve: 40.0                # R4 VIX 强制减半阈值
   vix_recovery_factor: 0.9       # R4 VIX 减半恢复系数 (回落到 vix_halve×此值 之下才解除)
   max_per_sector: 2             # R6 同行业上限
+  max_single_position_pct: 0.10 # 单只股票占用资金不超过10%（防高波股过度占用）
   losing_streak_3_mult: 0.75     # R7 连亏3笔降仓
   losing_streak_5_mult: 0.5      # R7 连亏5笔降仓
   friday_cutoff: "14:00"         # R8 周五禁开新仓时间

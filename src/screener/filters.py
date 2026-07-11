@@ -269,6 +269,7 @@ class TrendFollowingScreener:
         - 收盘价站上 20 日最高（防盘中假突破，FIX-11）
         - RVOL ≥ 1.2
         - 优先门槛: 60 分
+        - 低波动震荡市（SPY 在 SMA50/SMA200 间且 ATR<1.5%）分数减半
         """
         params = self.params
         lookback = params.cond_a_lookback_days
@@ -287,7 +288,25 @@ class TrendFollowingScreener:
             and rvol_val >= params.cond_a_rvol_min
         )
 
-        return ConditionResult(name="A", score=params.cond_a_score, passed=bool(passed))
+        # 震荡市检测（分析 1-1）：SPY 在 SMA50/SMA200 间且波动低 → 假突破高发
+        score = params.cond_a_score
+        if passed and self.spy_df is not None and len(self.spy_df) > 20:
+            try:
+                spy_close = self.spy_df["close"]
+                spy_sma50 = spy_close.rolling(50).mean().dropna()
+                spy_sma200 = spy_close.rolling(200).mean().dropna()
+                spy_atr = (spy_close.rolling(20).max() - spy_close.rolling(20).min()).dropna()
+                spy_latest = spy_close.iloc[-1]
+                spy_atr_val = spy_atr.iloc[-1] / spy_latest if not spy_atr.empty else 0
+                spy_sma50_val = spy_sma50.iloc[-1] if not spy_sma50.empty else 0
+                spy_sma200_val = spy_sma200.iloc[-1] if not spy_sma200.empty else 0
+                if spy_sma200_val < spy_latest < spy_sma50_val and spy_atr_val < 0.015:
+                    score = int(score * 0.5)
+                    LOG.debug("条件A: 震荡市分数减半 %d→%d", params.cond_a_score, score)
+            except Exception:
+                pass
+
+        return ConditionResult(name="A", score=score, passed=bool(passed))
 
     def _check_condition_b(
         self, df: pd.DataFrame, indicators: dict

@@ -74,6 +74,8 @@ class RiskConfig(BaseModel):
     vix_recovery_factor: float = Field(gt=0, le=1, default=0.9)
     # R6: 同行业最大持仓数
     max_per_sector: int = Field(ge=1, le=20, default=2)
+    # 单只股票占用资金不超过总资金比例（防高波股 TSLA 等吃掉过多资金）
+    max_single_position_pct: float = Field(gt=0, le=1, default=0.10)
     # R7: 连亏降仓乘数
     losing_streak_3_mult: float = Field(gt=0, le=1, default=0.75)
     losing_streak_5_mult: float = Field(gt=0, le=1, default=0.5)

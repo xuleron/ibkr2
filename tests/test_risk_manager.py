@@ -49,18 +49,19 @@ async def _gate(rm, sigs, state):
 
 class TestR1Sizing:
     async def test_risk_budget_shares(self):
-        # equity 5000 × 2% = 100 风险预算；每股风险 7 → 14 股 (资金上限 5000/100=50 不约束)
+        # equity 5000 × 2% = 100 风险预算；每股风险 7 → 14 股
+        # 但 max_single_position_pct=10% → 5000*0.1/100=5 股约束（分析1-2）
         rm = _rm()
         orders = await _gate(rm, [_sig(entry=100, stop=93)], _state())
-        assert len(orders) == 1 and orders[0].shares == 14
+        assert len(orders) == 1 and orders[0].shares == 5
 
     async def test_capital_cap_binds(self):
         # 极小止损距离时，资金占用上限成为约束
         # entry=100, stop=99.9 → 每股风险 0.1 → risk预算 100/0.1=1000 股
-        # 但 max_position_capital=5000 → 5000/100=50 股，取 min=50
+        # max_position_capital=5000 → 5000/100=50，但 max_single=5000×0.1=500 → 5
         rm = _rm(max_position_capital=5000.0)
         orders = await _gate(rm, [_sig(entry=100, stop=99.9)], _state())
-        assert orders[0].shares == 50
+        assert orders[0].shares == 5
 
     async def test_zero_risk_per_share_skipped(self):
         rm = _rm()
@@ -71,7 +72,8 @@ class TestR1Sizing:
         rm = _rm()
         sig = _sig(entry=100, stop=93)
         # 半仓：100×2%×0.5=50 预算 / 7 = 7 股
-        assert rm._r1_shares(sig, 5000.0, 0.5) == 7
+        # 但 max_single=5000×0.1=500 → 5 股
+        assert rm._r1_shares(sig, 5000.0, 0.5) == 5
 
 
 # ── R2 当日亏损熔断 ─────────────────────────────────────────────────────
@@ -267,7 +269,8 @@ class TestR7Streak:
         st = _state(streak=-3, r7_size_mult=0.75)  # 已处于降仓态
         orders = await _gate(rm, [_sig(entry=100, stop=93)], st)
         # 100×2%×0.75=75 / 7 = 10 股
-        assert orders[0].shares == 10
+        # 但 max_single=5000×0.1=500 → 5 股
+        assert orders[0].shares == 5
 
 
 # ── R8 时间窗 ───────────────────────────────────────────────────────────

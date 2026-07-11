@@ -202,9 +202,12 @@ class RiskManager:
         risk_budget = equity * self.risk_config.per_trade_pct * size_mult
         shares_by_risk = risk_budget / risk_per_share
 
-        # 资金占用上限：按策略预算占比分配（TF 80% / ED 20%，R2-P2-4）
+        # 资金占用上限：按策略预算占比分配（TF 60% / ED 40%）
         budget_pct = self.strategy_budgets.get(sig.strategy, 1.0)
         cap = min(self.risk_config.max_position_capital, equity * budget_pct) * size_mult
+        # 单只股票占用资金上限：防高波股吃掉过多资金（分析 1-2）
+        max_single = equity * self.risk_config.max_single_position_pct
+        cap = min(cap, max_single)
         shares_by_capital = cap / sig.entry_price
 
         return int(min(shares_by_risk, shares_by_capital))

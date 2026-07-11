@@ -1,7 +1,7 @@
 # 策略参数
 
 trend_follow:
-  position_pct: 0.8                    # 占总仓位比例
+  position_pct: 0.6                    # 占总仓位比例（从0.8下调，ED期望值更优）
   stop_loss_pct: 0.07                  # 固定止损 7%
   take_profit_r: 3.0                   # 3R 止盈
   sma50_death_cross_exit: true         # 死叉退出
@@ -9,7 +9,7 @@ trend_follow:
   rvol_divergence_threshold: 0.8       # 跌破SMA20且RVOL<此值→量价背离退出
 
 event_driven:
-  position_pct: 0.2                    # 占总仓位比例
+  position_pct: 0.4                    # 占总仓位比例（从0.2上调，ED每笔期望+$5 > TF）
   stop_loss_pct: 0.05                  # 固定止损 5%
   min_gap_pct: 0.01                    # 最小跳空幅度 1%
   holding_days: 3                      # 固定持有天数
