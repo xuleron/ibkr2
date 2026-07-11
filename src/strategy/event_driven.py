@@ -298,7 +298,7 @@ class EventDrivenStrategy(Strategy):
         live_prices = live_prices or {}
         trading_days_held = trading_days_held or {}
 
-        for sym, pos in positions.items():
+        for sym, pos in list(positions.items()):
             if pos.strategy != self.name:
                 continue
             # 无实时价时回退到缓存最后收盘价，确保止损始终被检查（对齐 TF）

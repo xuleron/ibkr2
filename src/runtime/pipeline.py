@@ -597,8 +597,12 @@ class TradingPipeline:
                 # P2-17: 减仓后止损上移到入场价，保利润不归还市场
                 if pos.stop_price < pos.entry_price:
                     pos.stop_price = pos.entry_price
-                LOG.info("%s 部分减仓 %s 股，剩余 %s 止损上移至 %.2f", pos.symbol, d.exit_shares, pos.shares, pos.stop_price)
-                self._notify("trades", f"🟡 减仓 {pos.symbol} [{pos.strategy}] -{d.exit_shares:g}股 剩余{pos.shares:g} ({d.reason})")
+                # R7-P2-1: PARTIAL 减仓的 PnL 计入 day_realized_pnl
+                pnl_partial = (fill_price - pos.entry_price) * d.exit_shares
+                self.state.day_realized_pnl += pnl_partial
+                LOG.info("%s 部分减仓 %s 股，盈亏%.2f，剩余 %s 止损上移至 %.2f",
+                         pos.symbol, d.exit_shares, pnl_partial, pos.shares, pos.stop_price)
+                self._notify("trades", f"🟡 减仓 {pos.symbol} [{pos.strategy}] -{d.exit_shares:g}股 盈亏{pnl_partial:+.2f} ({d.reason})")
             else:  # FULL
                 pos.exit_reason = d.reason
                 # 用成交价结算（R2-P1-2）；成交价缺失时回退 live/入场价

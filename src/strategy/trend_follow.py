@@ -139,7 +139,7 @@ class TrendFollowStrategy(Strategy):
         decisions: list[ExitDecision] = []
         live_prices = live_prices or {}
 
-        for sym, pos in positions.items():
+        for sym, pos in list(positions.items()):
             # 接管仓（ADOPTED）也用 TF 的技术退出规则管理（止损/死叉/移动止损）
             if pos.strategy not in (self.name, "ADOPTED"):
                 continue

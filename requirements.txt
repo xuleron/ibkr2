@@ -15,8 +15,8 @@ pandas_market_calendars>=4.1.4
 
 # 兜底数据源 + 财报日历
 # yfinance API 频繁变更（特别 get_earnings_dates），升级前需验证（P3-1）
-# 当前运行版本：1.2.0
-yfinance>=1.0,<2.0
+# 使用 == 锁定版本，手动升级前验证全文搜索 get_earnings_dates / yf.Ticker 调用点
+yfinance==1.2.0
 
 # LLM 财报判断 (原生 HTTP，不引入各家 SDK)
 httpx>=0.27
