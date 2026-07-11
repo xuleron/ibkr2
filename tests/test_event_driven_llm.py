@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
 
 from src.config.settings import LLMConfig
 from src.llm.client import LLMClient
+from src.strategy import event_driven as _ed_mod
 from src.strategy.base import Position
 from src.strategy.event_driven import (
     EarningsStatsTracker,
@@ -17,6 +20,15 @@ from src.strategy.event_driven import (
     MarketSnapshot,
 )
 from tests.conftest import FakeCache, make_ohlcv
+
+_ET = ZoneInfo("America/New_York")
+_IN_WINDOW = datetime(2026, 7, 8, 10, 30, tzinfo=_ET)  # 10:30 在 10:00-11:00 入场窗内
+
+
+@pytest.fixture(autouse=True)
+def _freeze_in_window(monkeypatch):
+    """默认把 ED 的当前时间冻结在入场窗内，使入场类测试不被时间窗拦截."""
+    monkeypatch.setattr(_ed_mod, "now_et", lambda: _IN_WINDOW)
 
 
 class StubLLM:
@@ -109,6 +121,19 @@ class TestEventEntry:
         ed = _ed(FakeCache(default=df), StubLLM("POSITIVE"), _stats(tmp_path))
         snap = MarketSnapshot("AAPL", prev_close=100.0, today_open=102.0, current_price=103.0)
         assert await ed.evaluate({"AAPL": snap}, {"AAPL"}, ["AAPL"]) == []
+
+    async def test_outside_entry_window_rejected(self, tmp_path):
+        # R2-P0-3：入场时间窗外不评估
+        df = make_ohlcv(np.linspace(80, 120, 60))
+        ed = _ed(FakeCache(default=df), StubLLM("POSITIVE"), _stats(tmp_path))
+        snap = MarketSnapshot("AAPL", prev_close=100.0, today_open=102.0, current_price=103.0)
+        before = datetime(2026, 7, 8, 9, 45, tzinfo=_ET)   # 09:45 早于 10:00 窗口
+        after = datetime(2026, 7, 8, 13, 0, tzinfo=_ET)     # 13:00 晚于 11:00 窗口
+        assert await ed.evaluate({"AAPL": snap}, set(), ["AAPL"], now=before) == []
+        assert await ed.evaluate({"AAPL": snap}, set(), ["AAPL"], now=after) == []
+        # 窗口内则正常出信号
+        in_win = datetime(2026, 7, 8, 10, 30, tzinfo=_ET)
+        assert len(await ed.evaluate({"AAPL": snap}, set(), ["AAPL"], now=in_win)) == 1
 
 
 # ── 退出 ────────────────────────────────────────────────────────────────

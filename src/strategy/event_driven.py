@@ -19,14 +19,21 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
+from datetime import time
 from pathlib import Path
 
 from src.data.cache import DailyBarCache
 from src.llm.client import LLMClient
+from src.runtime.clock import now_et
 from src.screener.indicators import compute_all_indicators
 from src.strategy.base import EntrySignal, ExitDecision, Position, Strategy
 
 LOG = logging.getLogger(__name__)
+
+
+def _parse_hhmm(s: str) -> time:
+    parts = str(s).split(":")
+    return time(int(parts[0]), int(parts[1]) if len(parts) > 1 else 0)
 
 
 @dataclass
@@ -155,6 +162,7 @@ class EventDrivenStrategy(Strategy):
         snapshots: dict[str, MarketSnapshot],
         held_symbols: set[str],
         earnings_today: list[str],
+        now=None,
     ) -> list[EntrySignal]:
         """评估今日财报窗口内的标的.
 
@@ -162,7 +170,17 @@ class EventDrivenStrategy(Strategy):
             snapshots: {symbol: MarketSnapshot} 盘中快照
             held_symbols: 已持仓/排队标的
             earnings_today: 命中财报窗口的标的
+            now: 当前 ET 时间（默认 now_et()，便于测试）
         """
+        # 入场时间窗门控（R2-P0-3）：仅在 entry_window_start~end 内评估，
+        # 天然满足"开盘后 30 分钟验证跳空不回补"（窗口默认 10:00-11:00）
+        cur = (now or now_et()).timetz().replace(tzinfo=None)
+        win_start = _parse_hhmm(self.params.entry_window_start)
+        win_end = _parse_hhmm(self.params.entry_window_end)
+        if not (win_start <= cur <= win_end):
+            LOG.debug("ED: 当前 %s 不在入场窗 %s~%s，跳过", cur, win_start, win_end)
+            return []
+
         signals: list[EntrySignal] = []
         for sym in earnings_today:
             sym = sym.upper()

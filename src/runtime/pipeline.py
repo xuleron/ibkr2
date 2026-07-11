@@ -688,6 +688,11 @@ class TradingPipeline:
                 today_open=today_open,
                 current_price=current,
                 earnings_date=ed_str,
+                headline=f"{sym} 财报（{ed_str}）",
+                summary=(
+                    f"昨收 {prev_close:.2f}，今开 {today_open:.2f}，"
+                    f"跳空 {(today_open / prev_close - 1) * 100:+.1f}%，当前 {current:.2f}"
+                ),
             )
         return snapshots
 
