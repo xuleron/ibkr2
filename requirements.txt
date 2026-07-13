@@ -21,5 +21,8 @@ yfinance==1.2.0
 # LLM 财报判断 (原生 HTTP，不引入各家 SDK)
 httpx>=0.27
 
+# HTML 解析 (pandas read_html 读取 Wikipedia S&P 500)
+lxml>=5.0
+
 # 异步 SQLite 缓存
 aiosqlite>=0.20.0

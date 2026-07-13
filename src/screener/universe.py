@@ -26,9 +26,18 @@ def _scrape_wikipedia() -> tuple[list[str], dict[str, str]]:
         (symbols, sector_map)，sector_map 为 {symbol: GICS Sector}
     """
     import pandas as pd
+    import httpx
 
     try:
-        tables = pd.read_html(WIKI_URL)
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (compatible; ibkr2/1.0; trading-research)"
+            ),
+        }
+        resp = httpx.get(WIKI_URL, headers=headers, timeout=30)
+        resp.raise_for_status()
+        from io import StringIO
+        tables = pd.read_html(StringIO(resp.text))
         if not tables:
             raise UniverseError("Wikipedia 页面无表格数据")
         df = tables[0]

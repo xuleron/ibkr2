@@ -609,6 +609,8 @@ class TradingPipeline:
                 exit_px = fill_price if fill_price > 0 else live_prices.get(pos.symbol, pos.entry_price)
                 self._settle_closed(pos, exit_px)
                 self.state.positions.pop(pos.symbol, None)
+                # P2-21: 记录冷却期，防立即重建
+                self.executor.record_exit_cooldown(pos.symbol)
 
         if decisions:
             self.state.save_positions(self.positions_path)

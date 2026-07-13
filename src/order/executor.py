@@ -25,11 +25,16 @@ _MAX_ATTEMPTS = 3
 class OrderExecutor:
     """IBKR 订单执行器."""
 
+    # P2-21: 平仓后冷却期（秒），防止同股票被反复建仓-平仓-建仓
+    REENTRY_COOLDOWN_SEC = 1800  # 30 分钟
+
     def __init__(self, risk: RiskConfig, account_id: str = "") -> None:
         self.risk = risk
         # IBKR 账号（一个用户可管多账号；下单/持仓同步需指定）。
         # 为空时运行时从 state.account_id（managedAccounts 解析）取。
         self.account_id = account_id
+        # 平仓冷却：{symbol: exit_timestamp}
+        self._exit_cooldown: dict[str, float] = {}
 
     def _acct(self, state) -> str:
         """当前生效账户：优先配置，其次 state 解析的账户."""
@@ -44,6 +49,14 @@ class OrderExecutor:
         """
         sig = order.signal
         sym = sig.symbol.upper()
+
+        # 冷却检查：刚平仓的标的不立即重建（防幽灵成交→反复建仓-平仓循环）
+        import time as _time
+        _cooldown_until = self._exit_cooldown.get(sym)
+        if _cooldown_until and _time.monotonic() < _cooldown_until:
+            LOG.info("冷却期: %s 距上次平仓不足 %ds，跳过建仓", sym, self.REENTRY_COOLDOWN_SEC)
+            state.no_retry_today.add(sym)
+            return None
 
         # 交易排除名单：定投 ETF 等绝不建仓（gate 已拦，此处二次兜底）
         if sym in getattr(state, "excluded_symbols", frozenset()):
@@ -70,7 +83,8 @@ class OrderExecutor:
                 # 买入向上滑点，提高成交概率；对齐 IBKR 最小跳动防 Error 110
                 raw_limit = sig.entry_price * (1.0 + self.risk.slippage_pct)
                 limit_price = self._round_to_tick(raw_limit)
-                lmt = LimitOrder("BUY", order.shares, limit_price)
+                lmt = LimitOrder("BUY", order.shares, limit_price,
+                                 tif="DAY", outsideRth=False)
                 _acct = self._acct(state)
                 if _acct:
                     lmt.account = _acct
@@ -80,6 +94,11 @@ class OrderExecutor:
                 filled = await self._await_fill(trade)
                 if filled:
                     fill_price = self._fill_price(trade, limit_price)
+                    # P2-21: 验证 IBKR 持仓真实存在（防幽灵成交）
+                    if not await self._verify_position(ib, sym):
+                        LOG.warning("幽灵成交: %s fill=%.2f 但 IBKR 无持仓，丢弃", sym, fill_price)
+                        state.no_retry_today.add(sym)
+                        return None
                     pos = Position(
                         symbol=sym,
                         strategy=sig.strategy,
@@ -111,6 +130,22 @@ class OrderExecutor:
             LOG.error("下单异常 %s: %s", sym, e)
             state.no_retry_today.add(sym)
             return None
+
+    # ── 成交验证 ───────────────────────────────────────────────────
+
+    async def _verify_position(self, ib, symbol: str, wait_sec: int = 3) -> bool:
+        """成交后验证 IBKR 是否真的有该标的持仓（防幽灵成交 R3-P0-5）."""
+        await asyncio.sleep(wait_sec)  # 给 IBKR 一点时间更新持仓列表
+        try:
+            positions = await ib.reqPositionsAsync()
+            for p in positions:
+                if p.contract.symbol.upper() == symbol.upper():
+                    if float(p.position) > 0:
+                        return True
+            return False
+        except Exception as e:
+            LOG.debug("持仓验证失败 %s: %s", symbol, e)
+            return True  # 无法验证时放行（不断连场景优先）
 
     # ── 平仓 ───────────────────────────────────────────────────────
 
@@ -197,6 +232,11 @@ class OrderExecutor:
         except Exception as e:
             LOG.error("平仓异常 %s: %s", sym, e)
             return False, 0.0
+
+    def record_exit_cooldown(self, symbol: str) -> None:
+        """记录平仓冷却时间，防止同股票被立即重建."""
+        import time as _time
+        self._exit_cooldown[symbol.upper()] = _time.monotonic() + self.REENTRY_COOLDOWN_SEC
 
     # ── 持仓同步 ──────────────────────────────────────────────────
 
@@ -315,6 +355,8 @@ class OrderExecutor:
                 ib_qty = ib_map.get(sym, 0.0)
                 if ib_qty == 0:
                     LOG.warning("持仓同步: 本地有 %s 但 IBKR 已无，移除本地记录", sym)
+                    import time as _time
+                    self._exit_cooldown[sym] = _time.monotonic() + self.REENTRY_COOLDOWN_SEC
                     vanished.append(state.positions.pop(sym, None))
                 elif abs(ib_qty - pos.shares) > 1e-9:
                     LOG.warning("持仓同步: %s 股数校准 %s → %s", sym, pos.shares, ib_qty)

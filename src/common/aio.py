@@ -15,7 +15,7 @@ LOG = logging.getLogger(__name__)
 
 # 保持强引用，防止 fire-and-forget 任务被 GC 提前回收
 _BACKGROUND_TASKS: set[asyncio.Task] = set()
-_MAX_BACKGROUND_TASKS = 50  # P2-4: 防止短时间内累积大量未完成任务
+_MAX_BACKGROUND_TASKS = 600  # 容纳 S&P 500 全量数据拉取（~503 只 + 余量）
 
 
 def _on_task_done(task: asyncio.Task) -> None:
